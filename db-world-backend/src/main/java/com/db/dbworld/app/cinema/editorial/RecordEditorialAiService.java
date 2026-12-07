@@ -14,19 +14,26 @@ import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.codec.DecodingException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
+import org.springframework.web.reactive.function.client.WebClientException;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 @Log4j2
 @Service
@@ -77,12 +84,15 @@ public class RecordEditorialAiService {
                     .retrieve()
                     .bodyToMono(ListModelsResponse.class)
                     .block(Duration.ofSeconds(10));
-            boolean available = response != null
-                    && response.models().stream().anyMatch(item -> configuredModel.equals(item.name()));
+            if (response == null || response.models() == null) {
+                return new OllamaStatus(false, baseUrl, configuredModel, "Ollama returned an invalid model list.");
+            }
+            boolean available = response.models().stream()
+                    .anyMatch(item -> item != null && modelMatches(configuredModel, item.name()));
             return new OllamaStatus(available, baseUrl, configuredModel, available
                     ? "Ollama and the configured model are ready."
                     : "Ollama is reachable, but the configured model is not installed.");
-        } catch (Exception error) {
+        } catch (WebClientException | DecodingException | IllegalStateException error) {
             return new OllamaStatus(false, baseUrl, configuredModel, error.getMessage());
         }
     }
@@ -104,18 +114,21 @@ public class RecordEditorialAiService {
 
         List<UserReviewDto> reviews = reviewService.getByRecord(recordId, null);
         String prompt = buildPrompt(record, reviews);
-        GeneratedEditorial generated = requestEditorial(prompt);
-        if (!hasMinimumEditorialLength(generated.editorialNote())) {
-            generated = requestEditorial("""
-                    The previous editorialNote was too short. Expand ONLY editorialNote into
-                    500-900 non-whitespace characters, preserving the same evidence boundaries.
-                    Return the complete JSON object again; do not add commentary.
+        GeneratedEditorial generated;
+        try {
+            generated = validatedRequest(prompt);
+        } catch (DbWorldException error) {
+            if (error.getHttpStatus() != HttpStatus.UNPROCESSABLE_CONTENT) throw error;
+            generated = validatedRequest("""
+                    The previous response was invalid or too short. Return a complete JSON
+                    object with an editorialNote of 500-900 non-whitespace characters,
+                    preserving the same evidence boundaries. Include verdict, qualityScore,
+                    bestFor and considerations. Do not add commentary outside JSON.
 
                     ORIGINAL TASK:
                     %s
                     """.formatted(prompt));
         }
-        validate(generated.editorialNote());
 
         entity.setEditorialNote(generated.editorialNote());
         entity.setEditorialSource("AI");
@@ -133,56 +146,115 @@ public class RecordEditorialAiService {
         return catalogService.getRecord(recordId);
     }
 
-    GeneratedEditorial requestEditorial(String prompt) {
-        OllamaChatResponse response = webClient.post()
-                .uri(settingsService.getString(ConfigKeys.CINEMA_AI_EDITORIAL_BASE_URL) + "/api/chat")
-                .bodyValue(new OllamaChatRequest(
-                        model(),
-                        "json",
-                        false,
-                        List.of(
-                                new Message("system", SYSTEM_PROMPT),
-                                new Message("user", prompt)),
-                        new Options(0.25, 1400)))
-                .retrieve()
-                .onStatus(status -> status.isError(), result -> result.bodyToMono(String.class)
-                        .flatMap(body -> Mono.error(new DbWorldException(
-                                HttpStatus.BAD_GATEWAY,
-                                "Ollama generation failed: " + body))))
-                .bodyToMono(OllamaChatResponse.class)
-                .block(Duration.ofSeconds(
-                        settingsService.getInt(ConfigKeys.CINEMA_AI_EDITORIAL_TIMEOUT_SECONDS)));
+    private GeneratedEditorial validatedRequest(String prompt) {
+        GeneratedEditorial generated = requestEditorial(prompt);
+        validate(generated.editorialNote());
+        return generated;
+    }
 
+    GeneratedEditorial requestEditorial(String prompt) {
+        String configuredModel = model();
+        int timeout = settingsService.getInt(ConfigKeys.CINEMA_AI_EDITORIAL_TIMEOUT_SECONDS);
+        OllamaChatResponse response;
+        try {
+            response = webClient.post()
+                    .uri(settingsService.getString(ConfigKeys.CINEMA_AI_EDITORIAL_BASE_URL) + "/api/chat")
+                    .bodyValue(new OllamaChatRequest(
+                            configuredModel, "json", false,
+                            List.of(new Message("system", SYSTEM_PROMPT), new Message("user", prompt)),
+                            new Options(0.25, 1400)))
+                    .retrieve()
+                    .bodyToMono(OllamaChatResponse.class)
+                    .block(Duration.ofSeconds(timeout));
+        } catch (WebClientResponseException error) {
+            throw new DbWorldException(HttpStatus.BAD_GATEWAY,
+                    "Ollama request failed with HTTP " + error.getStatusCode().value()
+                            + " for model " + configuredModel + "; check the model and Ollama logs.", error);
+        } catch (WebClientRequestException error) {
+            throw new DbWorldException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Cannot connect to Ollama; check its configured URL and availability.", error);
+        } catch (DecodingException error) {
+            throw new DbWorldException(HttpStatus.BAD_GATEWAY,
+                    "Ollama returned an invalid chat response for model " + configuredModel + ".", error);
+        } catch (IllegalStateException error) {
+            if (!(error.getCause() instanceof TimeoutException)) throw error;
+            throw new DbWorldException(HttpStatus.GATEWAY_TIMEOUT,
+                    "Ollama model " + configuredModel + " did not respond within " + timeout + " seconds.", error);
+        }
+
+        if (response != null && "length".equals(response.done_reason())) {
+            throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
+                    "Ollama model " + configuredModel + " truncated its editorial response; try another model.");
+        }
         if (response == null || response.message() == null
                 || response.message().content() == null || response.message().content().isBlank()) {
             throw new DbWorldException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Ollama returned no editorial content.");
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "Ollama model " + configuredModel + " returned no editorial content; try another model.");
         }
 
         try {
             JsonNode parsed = JSON.readTree(response.message().content());
+            if (parsed == null || !parsed.isObject() || !parsed.path("editorialNote").isString()) {
+                throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
+                        "Ollama model " + configuredModel + " returned JSON without an editorialNote string.");
+            }
             String note = parsed.path("editorialNote").stringValue();
-            String verdict = parsed.path("verdict").stringValue();
-            String bestFor = parsed.path("bestFor").stringValue();
-            String considerations = parsed.path("considerations").stringValue();
-            Integer score = parsed.path("qualityScore").isIntegralNumber()
-                    ? parsed.path("qualityScore").intValue()
-                    : null;
+            String verdict = optionalString(parsed, "verdict");
+            String bestFor = optionalString(parsed, "bestFor");
+            String considerations = optionalString(parsed, "considerations");
+            Integer score = parseQualityScore(parsed);
             GeneratedEditorial result = new GeneratedEditorial(
-                    note == null ? "" : note.trim(),
+                    note.trim(),
                     normaliseVerdict(verdict),
                     score,
                     bestFor == null ? null : bestFor.trim(),
                     considerations == null ? null : considerations.trim());
             validateSignals(result);
             return result;
-        } catch (Exception error) {
+        } catch (JacksonException error) {
             throw new DbWorldException(
-                    HttpStatus.BAD_GATEWAY,
-                    "Ollama returned invalid JSON; no content was saved.",
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "Ollama model " + configuredModel + " returned invalid editorial JSON; no content was saved.",
                     error);
         }
+    }
+
+    private static String optionalString(JsonNode json, String field) {
+        JsonNode node = json.get(field);
+        if (node == null || node.isNull()) return null;
+        if (!node.isString()) {
+            throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
+                    "Generated editorial field " + field + " was not a string.");
+        }
+        return node.stringValue();
+    }
+
+    private static Integer parseQualityScore(JsonNode json) {
+        JsonNode score = json.get("qualityScore");
+        if (score == null || score.isNull()) {
+            log.warn("Ollama editorial response omitted qualityScore; leaving the score unset");
+            return null;
+        }
+        if (score.isNumber() || score.isString()) {
+            try {
+                BigDecimal value = new BigDecimal(score.isString() ? score.stringValue().trim() : score.toString());
+                if (value.compareTo(BigDecimal.ZERO) >= 0 && value.compareTo(BigDecimal.valueOf(100)) <= 0) {
+                    return value.setScale(0, RoundingMode.HALF_UP).intValueExact();
+                }
+            } catch (NumberFormatException | ArithmeticException ignored) {
+                // Report malformed or out-of-range scores uniformly below.
+            }
+        }
+        throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
+                "Generated AI quality score was invalid and was not saved.");
+    }
+
+    private static boolean modelMatches(String configuredModel, String installedModel) {
+        if (configuredModel == null || installedModel == null) return false;
+        return configuredModel.equals(installedModel)
+                || (configuredModel.lastIndexOf(':') < configuredModel.lastIndexOf('/') + 1
+                    && (configuredModel + ":latest").equals(installedModel));
     }
 
     String buildPrompt(RecordDto record, List<UserReviewDto> reviews) {
@@ -237,7 +309,7 @@ public class RecordEditorialAiService {
                     FACTS:
                     %s
                     """.formatted(JSON.writeValueAsString(facts));
-        } catch (Exception error) {
+        } catch (JacksonException error) {
             throw new DbWorldException("Failed to prepare editorial facts", error);
         }
     }
@@ -305,7 +377,7 @@ public class RecordEditorialAiService {
     private record Options(double temperature, int num_predict) {
     }
 
-    private record OllamaChatResponse(Message message) {
+    private record OllamaChatResponse(Message message, String done_reason) {
     }
 
     private record ListModelsResponse(List<ModelItem> models) {

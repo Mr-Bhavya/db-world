@@ -278,15 +278,29 @@ class NseSourceTest {
     }
 
     @Test
-    void fetchAll_noCookiesReturned_throwsWithoutCallingDataEndpoints() {
+    void fetchAll_noCookiesReturned_fetchesPublicFeedsWithoutCookieHeader() {
         when(httpClient.get(eq(HOME_URL), any()))
                 .thenReturn(new IpoHttpResponse("<html></html>", new HttpHeaders()));
+        stubResponse(CURRENT_URL, EMPTY_ARRAY);
+        stubResponse(UPCOMING_URL, FIXTURE_UPCOMING);
 
+        assertThat(newSource().fetchAll()).hasSize(2);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.forClass(Map.class);
+        verify(httpClient).get(eq(UPCOMING_URL), headers.capture());
+        assertThat(headers.getValue()).doesNotContainKey(HttpHeaders.COOKIE)
+                .containsEntry(HttpHeaders.REFERER, HOME_URL);
+    }
+
+    @Test
+    void fetchAll_noCookiesAndBothFeedsFail_reportsSourceFailure() {
+        when(httpClient.get(eq(HOME_URL), any()))
+                .thenReturn(new IpoHttpResponse("<html></html>", new HttpHeaders()));
+        when(httpClient.get(eq(CURRENT_URL), any())).thenThrow(new SourceFetchException("403"));
+        stubResponse(UPCOMING_URL, "<html>blocked</html>");
         assertThatThrownBy(() -> newSource().fetchAll())
                 .isInstanceOf(SourceFetchException.class)
-                .hasMessageContaining("cookie");
-        verify(httpClient, never()).get(eq(CURRENT_URL), any());
-        verify(httpClient, never()).get(eq(UPCOMING_URL), any());
+                .hasMessageContaining("both", "no session cookie");
     }
 
     @Test

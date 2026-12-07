@@ -32,11 +32,9 @@ import static com.db.dbworld.app.ipo.source.support.IpoJsonUtil.text;
  * Authoritative source for dates/status/pricing and live subscription: the NSE (National Stock
  * Exchange) public site.
  *
- * <p>NSE blocks non-browser clients, so every call needs a two-step "bootstrap" dance: first a GET
- * against a normal NSE page to receive session cookies, then the actual data call(s) replaying
- * those cookies with a realistic User-Agent/Accept/Referer. This is fragile by nature (NSE can
- * change its anti-bot behaviour at any time) — ANY failure is non-fatal for the whole source: log
- * a warning and return {@code []}.
+ * <p>First visit an NSE page, then replay any session cookies on the data calls. Some NSE hosts
+ * return valid public data without setting a cookie. A bootstrap or complete feed failure is
+ * reported to the scheduler; other sources can still continue.
  *
  * <p>Three endpoints are used, all confirmed against real responses captured from the browser
  * DevTools Network tab (field names below are taken straight from those samples, not guessed):
@@ -145,11 +143,12 @@ public class NseSource implements IpoSource {
             String homeUrl = baseUrl() + configuredPath(ConfigKeys.IPO_NSE_HOME_PATH, HOME_PATH);
             IpoHttpResponse home = httpClient.get(homeUrl, browserHeaders(null));
             String cookie = buildCookieHeader(home.header(HttpHeaders.SET_COOKIE));
-            if (cookie == null || cookie.isBlank()) {
-                throw new SourceFetchException("NSE: bootstrap request returned no session cookie");
-            }
             dataHeaders = browserHeaders(homeUrl);
-            dataHeaders.put(HttpHeaders.COOKIE, cookie);
+            if (cookie == null || cookie.isBlank()) {
+                log.info("NSE bootstrap returned no session cookie; requesting public feeds without one");
+            } else {
+                dataHeaders.put(HttpHeaders.COOKIE, cookie);
+            }
         } catch (Exception e) {
             // Anti-bot block, cookie/session failure, or a hard failure while bootstrapping.
             log.warn("NSE fetch failed (likely anti-bot block or upstream change): {}", e.toString());
@@ -161,7 +160,8 @@ public class NseSource implements IpoSource {
         List<CurrentIssue> openIssues = fetchCurrentIssues(dataHeaders);
         List<IpoDto> upcoming = fetchUpcoming(dataHeaders);
         if (openIssues == null && upcoming == null) {
-            throw new SourceFetchException("NSE: both the current-issue and upcoming feeds failed");
+            throw new SourceFetchException("NSE: both the current-issue and upcoming feeds failed"
+                    + (dataHeaders.containsKey(HttpHeaders.COOKIE) ? "" : " after bootstrap returned no session cookie"));
         }
 
         List<IpoDto> result = new ArrayList<>();

@@ -146,8 +146,12 @@ public class IpoIngestService {
         List<IpoChangeEventEntity> events = detectChanges(existing, dto, now);
         mapper.applyUpdatable(dto, existing);
         if (confirmedListing) {
-            if (existing.getListingDate().isAfter(today)) existing.setListingDate(confirmedListingDate);
-            if (existing.getListingPrice().signum() <= 0) existing.setListingPrice(confirmedListingPrice);
+            if (existing.getListingDate() == null || existing.getListingDate().isAfter(today)) {
+                existing.setListingDate(confirmedListingDate);
+            }
+            if (existing.getListingPrice() == null || existing.getListingPrice().signum() <= 0) {
+                existing.setListingPrice(confirmedListingPrice);
+            }
         }
         // Keep the identity and the resolution key in step with the name/date we just accepted:
         // when the alias fallback rescued this row from a revised open date, its stored matchKey

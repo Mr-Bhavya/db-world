@@ -58,8 +58,10 @@ the Scheduler page.
 
 At the configured time (04:30 IST by default) the job processes at most five
 PUBLISHED records with no editorial note, one at a time. It stops on the first
-Ollama error and never overwrites manual or existing AI copy. Adjust the batch
-only after checking Pi memory and normal application latency.
+Ollama connection or HTTP error. Invalid generated content is retried once, then
+skipped so later records can proceed. If every selected record fails validation,
+the job fails and reports the failed count. It never overwrites manual or existing
+AI copy. Adjust the batch only after checking Pi memory and normal application latency.
 
 ## Resource guidance
 
@@ -85,10 +87,21 @@ running; existing saved editorial text remains available.
 - The generated guide includes a cautious recommendation category, an **AI evidence
   confidence** score, “Best for”, and “Consider”. These are not user ratings and are
   never displayed as stars.
+- Cinema generation retries invalid, short or truncated responses once and saves
+  nothing if validation still fails. A missing quality score is logged and left
+  unset. Ollama models vary in JSON compliance and response speed; check the model,
+  scheduler history and timeout setting if generation fails.
 - IPO AI analysis is a separate **IPO AI Analysis** scheduler job. It labels output
   as general information—not investment advice—and uses APPLY / CONSIDER / WAIT /
   NOT_ENOUGH_DATA plus an evidence-confidence score. GMP is always described as
   unofficial and non-predictive.
+- IPO analysis uses the same Ollama URL, model, timeout and batch size configured
+  under Cinema settings. Models must support Ollama's chat API and produce the
+  requested JSON; installed models can still differ in output quality and speed.
+  Short, malformed or truncated IPO responses are retried once and never saved if
+  they still fail validation. A missing confidence score is logged and conservatively
+  recorded as zero. Check the scheduler summary and Ollama logs for failures;
+  for timeouts, increase the configured timeout or choose a smaller model.
 - Manual editorial text requires explicit confirmation before AI replacement.
 - A PUBLISHED record becomes indexable and enters the sitemap only when the generated
   note passes the originality-length gate.

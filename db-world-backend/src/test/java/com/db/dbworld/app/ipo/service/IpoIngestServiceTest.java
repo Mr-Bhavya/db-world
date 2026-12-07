@@ -192,6 +192,34 @@ class IpoIngestServiceTest {
     }
 
     @Test
+    void ingest_confirmedListingWithoutPriceDoesNotFailOrMoveListingDateIntoFuture() {
+        IpoListingEntity existing = existingEntity("listed", null, null, null,
+                "finalized", "NSE", BigDecimal.ZERO, null);
+        existing.setListingDate(LocalDate.of(2026, 7, 23));
+        stubExisting(existing);
+
+        service.ingest(List.of(dto("closed", null, null, null, "finalized", "NSE", null, null)));
+
+        assertThat(existing.getStatus()).isEqualTo("listed");
+        assertThat(existing.getListingDate()).isEqualTo(LocalDate.of(2026, 7, 23));
+        assertThat(existing.getListingPrice()).isNull();
+        verify(listingRepo).save(existing);
+    }
+
+    @Test
+    void ingest_confirmedListingKeepsKnownPriceWhenFeedOmitsIt() {
+        IpoListingEntity existing = existingEntity("listed", null, null, null,
+                "finalized", "NSE", null, new BigDecimal("135.00"));
+        existing.setListingDate(LocalDate.of(2026, 7, 23));
+        stubExisting(existing);
+
+        service.ingest(List.of(dto("closed", null, null, null, "finalized", "NSE", null, null)));
+
+        assertThat(existing.getListingPrice()).isEqualByComparingTo("135.00");
+        assertThat(existing.getListingDate()).isEqualTo(LocalDate.of(2026, 7, 23));
+    }
+
+    @Test
     void ingest_newIpo_savesEntityEmitsNewEventAndSeedsHistory() {
         stubNoExisting();
         IpoDto dto = dto("upcoming", new BigDecimal("20.00"), new BigDecimal("18.00"),
