@@ -1,9 +1,12 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import axiosInstance, { refreshAccessToken } from '@shared/components/ui/utils/AxiosInstants';
 import { isBiometricEnabled } from '@platform/android/biometric';
 import { clearAllOfflineVault } from '@features/password-manager/offline/vaultCache';
+// useVault imports this module back (useAuth); both sides only use the other inside functions.
+import { resetVaultOffline } from '@features/password-manager/useVault';
 import { clearAllOfflineWallet } from '@features/wallet/offline/walletCache';
 import {
   accessTokenExpiringSoon,
@@ -101,6 +104,13 @@ export const AuthProvider = ({ children }) => {
   const authRef = useRef(auth);
   authRef.current = auth;
   const initialized = useRef(false); // guard against strict-mode double-mount
+  // Read, not required: sign-out empties it when there is one (tests render this without it).
+  const queryClientRef = useRef(null);
+  queryClientRef.current = useContext(QueryClientContext) ?? null;
+  // Every cached response belongs to the user signing out: the vault list, the wallet's documents,
+  // their groups and expenses. Kept, the next person to sign in on this device would see them until
+  // each query happened to refetch. Emptied with auth already reset, so nothing refetches as them.
+  const forgetCachedData = useCallback(() => { queryClientRef.current?.clear(); }, []);
 
   /* ── login ──────────────────────────────────────────────────────── */
 
@@ -155,6 +165,9 @@ export const AuthProvider = ({ children }) => {
     } catch {
       // Intentionally swallowed — client-side cleanup always runs.
     } finally {
+      // First, before anything is awaited: the decrypted offline secrets leave memory, and a vault
+      // snapshot still in flight will not write the offline copy back after it is wiped below.
+      resetVaultOffline();
       await clearSession();
       // Both snapshots, then the keypair. clearAllOfflineVault owns vcReset(), which drops
       // the shared Keystore key — so the wallet has to be wiped first or its records would
@@ -162,8 +175,9 @@ export const AuthProvider = ({ children }) => {
       await clearAllOfflineWallet();
       clearAllOfflineVault(); // wipe the encrypted offline snapshot + device keypair
       setAuth({ ...INITIAL_AUTH, loading: false });
+      forgetCachedData();
     }
-  }, []);
+  }, [forgetCachedData]);
 
   /* ── Force-logout event from axios interceptor ───────────────────── */
 
@@ -181,12 +195,14 @@ export const AuthProvider = ({ children }) => {
       // rather than fired alongside: clearAllOfflineVault drops the shared Keystore key,
       // so starting it before the wallet wipe finishes could leave records behind that
       // nothing can ever open again.
+      resetVaultOffline();
       void clearAllOfflineWallet().finally(() => clearAllOfflineVault());
       setAuth({ ...INITIAL_AUTH, loading: false });
+      forgetCachedData();
     };
     window.addEventListener('auth:force-logout', handler);
     return () => window.removeEventListener('auth:force-logout', handler);
-  }, []);
+  }, [forgetCachedData]);
 
   /**
    * Adopts a role change that happened server-side while the user was signed in.

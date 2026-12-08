@@ -18,6 +18,8 @@ export function normalizeDownload(item = {}) {
     canPlay:          Boolean(item.canPlay),
     speedBytesPerSec: item.speedBytesPerSec || 0,
     etaSeconds:       item.etaSeconds ?? -1,
+    startedAt:        item.startedAt || 0,
+    completedAt:      item.completedAt || 0,
   };
 }
 
@@ -62,14 +64,15 @@ export function useDownloads() {
   }, []);
 
   // Initial fetch + load settings
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     (async () => {
       try {
         const s = await DbWorldDownload.getSettings();
         setWifiOnly(Boolean(s?.wifiOnly));
-        if (Number.isFinite(s?.concurrentLimit))    setConcurrencyState(s.concurrentLimit);
-        if (Number.isFinite(s?.maxConcurrentLimit)) setMaxConcurrency(s.maxConcurrentLimit);
+        setConcurrencyState(1);
+        setMaxConcurrency(1);
+        await DbWorldDownload.setConcurrentLimit({ limit: 1 });
       } catch { /* web stub / older native — ignore */ }
     })();
   }, []);
@@ -114,7 +117,7 @@ export function useDownloads() {
   useEffect(() => {
     const id = setInterval(() => {
       const hasActive = downloadsRef.current.some(
-        d => d.status === 'running' || d.status === 'pending' || d.status === 'paused'
+        d => d.status === 'running' || d.status === 'pending' || d.status === 'paused' || d.status === 'handed_off'
       );
       if (hasActive) refresh();
     }, 2000);
@@ -143,8 +146,8 @@ export function useDownloads() {
       d.downloadId === id ? { ...d, status: 'cancelled', speedBytesPerSec: 0 } : d));
   }, []);
 
-  const remove = useCallback(async (id) => {
-    await DbWorldDownload.deleteDownload({ downloadId: id });
+  const remove = useCallback(async (id, { deleteFile = true } = {}) => {
+    await DbWorldDownload.deleteDownload({ downloadId: id, deleteFile });
     setDownloads(prev => prev.filter(d => d.downloadId !== id));
   }, []);
 
@@ -188,7 +191,7 @@ export function useDownloads() {
     const prev = concurrency;
     setConcurrencyState(next); // optimistic
     try {
-      const res = await DbWorldDownload.setConcurrentLimit({ limit: next });
+      const res = await DbWorldDownload.setConcurrentLimit({ limit: 1 });
       if (Number.isFinite(res?.concurrentLimit)) setConcurrencyState(res.concurrentLimit);
     } catch (e) {
       console.error('[useDownloads] setConcurrentLimit failed', e);

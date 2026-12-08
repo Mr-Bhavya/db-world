@@ -1,42 +1,39 @@
 name: Deploy & Release
 
 # Builds AND ships each ticked component. Manual only (workflow_dispatch). Tick any combination:
-#   • Backend  — (backend_runtime: docker, the default) build the container image, push it to
-#                GHCR and run it on the Pi with dbworld-compose; or (war) build the WAR and deploy
-#                it with dbworldctl, only while the Pi runs the WAR
-#   • Frontend — build the web bundle and deploy it to the Pi
+#   • Backend  — build the container image, push it to GHCR and run it on the Pi with
+#                dbworld-compose (Docker is the only backend runtime)
+#   • Frontend — build the web bundle and deploy it to Cloudflare Workers (static assets)
 #   • Android  — build the SIGNED APK + version.json and publish a versioned GitHub Release
 #                (the source the in-app updater reads)
 #
 # Release number (Android): the `version` input, e.g. 3.1.0 (blank = auto-bump the patch of the
 # latest published release). versionCode is an auto UTC timestamp (always increasing).
 #
-# Pi deploys run on the self-hosted runner under the `production` Environment — add a required
-# reviewer there to gate every prod ship.
+# Every deploy job runs under the `production` Environment — add a required reviewer there to
+# gate every prod ship. Only the backend deploy uses the self-hosted runner on the Pi.
 #
-# Secrets: FRONTEND_ENV_PRODUCTION, GOOGLE_SERVICES_JSON_BASE64, ANDROID_KEYSTORE_BASE64,
+# Secrets (put them on the `production` Environment): FRONTEND_ENV_PRODUCTION,
+# CLOUDFLARE_API_TOKEN (scope: Account > Workers Scripts: Edit, this account only),
+# CLOUDFLARE_ACCOUNT_ID, GOOGLE_SERVICES_JSON_BASE64, ANDROID_KEYSTORE_BASE64,
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+#
+# Cloudflare config lives in db-world-frontend/wrangler.jsonc (Worker name, custom domain,
+# SPA fallback). It holds no secrets and is safe to commit.
 
 on:
   workflow_dispatch:
     inputs:
       backend:
-        description: Build and deploy the backend to the Pi (how is set by backend_runtime below)
+        description: Build the backend image and deploy it to the Pi with dbworld-compose
         type: boolean
         default: false
-      backend_runtime:
-        description: "Backend: 'docker' (the default since the app runs as a container, 2026-10-08) builds the image and runs it with dbworld-compose; if the Pi runs the WAR again (dbworld-compose revert app), it deploys the WAR from that image. 'war' is the old Maven WAR + dbworldctl path, only for a Pi on the WAR."
-        type: choice
-        options:
-          - docker
-          - war
-        default: docker
       ytdlp_latest:
-        description: "Backend (docker): build with the newest yt-dlp release instead of the Dockerfile's pin — for when YouTube downloads break"
+        description: "Backend: build with the newest yt-dlp release instead of the Dockerfile's pin — for when YouTube downloads break"
         type: boolean
         default: false
       frontend:
-        description: Deploy the frontend web bundle to the Pi
+        description: Deploy the frontend web bundle to Cloudflare
         type: boolean
         default: true
       android:
@@ -75,76 +72,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # ── Backend: build the WAR on a cloud runner ───────────────────────────────
-  backend-build:
-    name: Backend · build WAR
-    if: ${{ github.event.inputs.backend == 'true' && github.event.inputs.backend_runtime != 'docker' }}
+  resolve-source:
+    name: Resolve deployment commit
     runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-      - name: Package WAR
-        working-directory: db-world-backend
-        run: mvn -B -ntp -P prod -DskipTests package
-      - uses: actions/upload-artifact@v7
-        with:
-          name: backend-war
-          path: db-world-backend/target/*.war
-          if-no-files-found: error
+      - name: Pin source revision
+        id: source
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  # ── Backend: deploy the WAR to the Pi (self-hosted) ────────────────────────
-  backend-deploy:
-    name: Backend · deploy to Pi
-    needs: backend-build
-    runs-on: self-hosted
-    environment: production
-    steps:
-      # Same stale-workspace problem as the frontend, but this one can deploy the
-      # WRONG BUILD: the step below takes `ls war/*.war | head -1`, which is
-      # alphabetical, so an older WAR left behind from a previous run can sort
-      # first and get deployed instead of the one just built.
-      - name: Clear the workspace before downloading
-        run: rm -rf war
-      - uses: actions/download-artifact@v8
-        with:
-          name: backend-war
-          path: war
-      - name: Deploy WAR
-        run: |
-          set -euxo pipefail
-          WAR=$(ls war/*.war | head -1)
-          sudo /usr/local/bin/dbworldctl update "$WAR"
-
-  # ── Backend (docker): build + push the image, then run it on the Pi ─────────
+  # ── Backend: build + push the image, then run it on the Pi ─────────────────
   backend-image:
     name: Backend · build image
-    if: ${{ github.event.inputs.backend == 'true' && github.event.inputs.backend_runtime == 'docker' }}
+    needs: resolve-source
+    if: ${{ github.event.inputs.backend == 'true' }}
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/backend-image.yml
     with:
-      ref: ${{ github.event.inputs.ref }}
+      ref: ${{ needs.resolve-source.outputs.revision }}
       push: true
       ytdlp: ${{ github.event.inputs.ytdlp_latest == 'true' && 'latest' || '' }}
 
-  backend-deploy-docker:
+  backend-deploy:
     name: Backend · deploy container to Pi
     needs: backend-image
     runs-on: self-hosted
     environment: production
     steps:
-      # Pull, restart, health-check, and on failure start the previous tag again: the same
-      # contract as `dbworldctl update`. While the Pi still runs the WAR, the WAR inside this
-      # image is deployed through `dbworldctl update` instead, so this path works before and
-      # after `dbworld-compose switch app`. To roll back later: `sudo dbworld-compose rollback app`
-      # on the Pi, or deploy an older ref here. The runner's sudo rule allows exactly
+      # Pull, restart, health-check, and on failure start the previous tag again.
+      # To roll back later: `sudo dbworld-compose rollback app` on the Pi, or deploy an
+      # older ref here. The runner's sudo rule allows exactly
       # `dbworld-compose deploy app <tag>` (sudoers.d/dbworld-deploy in db-world-config).
       - name: Deploy image
         env:
@@ -154,15 +117,18 @@ jobs:
   # ── Frontend: build the web bundle on a cloud runner ───────────────────────
   frontend-build:
     name: Frontend · build web
-    if: ${{ github.event.inputs.frontend == 'true' }}
+    needs: resolve-source
+    if: ${{ github.event.inputs.frontend == 'true' || github.event.inputs.android == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.ref || github.sha }}
+          ref: ${{ needs.resolve-source.outputs.revision }}
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: db-world-frontend/package-lock.json
       - name: Build web bundle
         working-directory: db-world-frontend
         env:
@@ -189,51 +155,66 @@ jobs:
           name: frontend-dist
           path: db-world-frontend/dist
           if-no-files-found: error
+          # Public repo: anyone signed in can download artifacts. Only this run needs it.
+          retention-days: 1
 
-  # ── Frontend: deploy the bundle to the Pi (self-hosted) ────────────────────
+  # ── Frontend: deploy the bundle to Cloudflare Workers (static assets) ──────
   frontend-deploy:
-    name: Frontend · deploy to Pi
-    needs: frontend-build
-    runs-on: self-hosted
+    name: Frontend · deploy to Cloudflare
+    needs: [resolve-source, frontend-build, backend-deploy]
+    # Waits for the backend when it's ticked, so the new UI never goes live ahead of
+    # the API it calls.
+    if: >-
+      ${{ always() && !cancelled() && github.event.inputs.frontend == 'true'
+          && needs.frontend-build.result == 'success'
+          && (github.event.inputs.backend != 'true' || needs.backend-deploy.result == 'success') }}
+    # GitHub-hosted: a fresh workspace every run, so no stale dist/ to clear, and no
+    # code from this public repo runs on the Pi for a frontend ship.
+    runs-on: ubuntu-latest
     environment: production
     steps:
-      # The runner is SELF-HOSTED, so its workspace survives between runs, and
-      # download-artifact does not clean its target directory. Without this, every
-      # build's output piles up in dist/ and `cp -r dist/.` copies the lot into the
-      # new release: 76 MB and ~1000 files instead of 5.9 MB and 81, with several
-      # generations of index-*.js sitting side by side.
-      - name: Clear the workspace before downloading
-        run: rm -rf dist
+      # Cloudflare needs the Worker entry point and Wrangler config. The web bundle
+      # itself comes from the artifact.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve-source.outputs.revision }}
+          sparse-checkout: |
+            db-world-frontend/wrangler.jsonc
+            db-world-frontend/worker.js
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
-          path: dist
-      - name: Publish to /var/www/dbworld
-        run: |
-          set -euxo pipefail
-          # Goes through dbworldctl for the same reason the WAR does: it runs under
-          # sudo, so it can set ownership to dbworld_admin:dbworld and prune releases
-          # left behind by earlier manual deploys.
-          #
-          # Doing it inline as the runner user is what caused the old failure -- the
-          # prune hit "Permission denied" on root-owned directories, and `|| true`
-          # swallowed it, so /var/www grew unbounded and nobody saw a thing.
-          sudo /usr/local/bin/dbworldctl publish-frontend "$PWD/dist"
+          path: db-world-frontend/dist
+      - name: Deploy to Cloudflare Workers
+        # TODO: pin to a full commit SHA (like softprops below) — this step holds the
+        # Cloudflare deploy token. Look up the SHA for the v4 tag in cloudflare/wrangler-action.
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: db-world-frontend
+          # Tags the Cloudflare version with the commit, so `wrangler deployments list`
+          # shows exactly what is live.
+          command: deploy --message "${{ needs.resolve-source.outputs.revision }}"
 
-  # ── Android: build the signed APK and publish the versioned Release ────────
-  android-release:
-    name: Android · publish APK release
+  # ── Android: compile in parallel; publishing below waits for deployments ──
+  android-build:
+    name: Android · build signed APK
+    needs: [resolve-source, frontend-build]
     if: ${{ github.event.inputs.android == 'true' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write   # the only job that publishes a GitHub Release
+    outputs:
+      version: ${{ steps.ver.outputs.name }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.ref || github.sha }}
+          ref: ${{ needs.resolve-source.outputs.revision }}
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: db-world-frontend/package-lock.json
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -258,6 +239,10 @@ jobs:
             fi
           fi
           NAME="${NAME#v}"
+          if [[ ! "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Android version must be a numeric major.minor.patch version."
+            exit 1
+          fi
           # Minutes since the Unix epoch: monotonic + minute-granular AND stays inside Android's
           # signed-int versionCode (~29.7M now). The old yymmddHHmm was 10 digits (~2.6B) and
           # overflowed int → "For input string" build failure.
@@ -266,27 +251,15 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "Resolved v$NAME (versionCode $CODE)"
 
-      - name: Build web bundle + Capacitor sync
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: db-world-frontend/dist
+
+      - name: Install dependencies and sync shared web bundle
         working-directory: db-world-frontend
-        env:
-          FRONTEND_ENV_PRODUCTION: ${{ secrets.FRONTEND_ENV_PRODUCTION }}
         run: |
           npm ci --no-audit --no-fund
-          # No silent fallback to `npm run build`. That path compiles fine with no
-          # env at all, so every VITE_* inlines as undefined and the deploy looks
-          # healthy while features quietly do nothing.
-          if [ -z "$FRONTEND_ENV_PRODUCTION" ]; then
-            echo "::error::FRONTEND_ENV_PRODUCTION secret is not set."
-            echo "A production bundle built without it has no API URL, no Firebase"
-            echo "config and no ad slots, and fails silently rather than loudly."
-            exit 1
-          fi
-          mkdir -p ../runtime && printf '%s' "$FRONTEND_ENV_PRODUCTION" > ../runtime/.env.production
-          # Catches a secret that has drifted behind the code -- adding a VITE_* var
-          # does not update the secret, and the resulting gap is invisible at build,
-          # deploy and runtime.
-          bash ../scripts/ci/check-frontend-env.sh ../runtime/.env.production ../runtime/.env.example
-          npm run build:production
           npx cap sync android
 
       - name: Inject google-services.json (Firebase / FCM)
@@ -319,6 +292,9 @@ jobs:
 
       - name: Assemble release APK
         working-directory: db-world-frontend/android
+        env:
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
         run: |
           chmod +x gradlew
           # --stacktrace because packageRelease can fail with nothing but
@@ -328,10 +304,10 @@ jobs:
           # it a failed release build tells you which task died and nothing about why,
           # which is where 2026-09-06 went. Cheap: it adds nothing to a passing run.
           ./gradlew assembleRelease --stacktrace \
-            -PappVersionCode=${{ steps.ver.outputs.code }} \
-            -PappVersionName=${{ steps.ver.outputs.name }}
+            -PappVersionCode="$VERSION_CODE" \
+            -PappVersionName="$VERSION_NAME"
           cp app/build/outputs/apk/release/app-release.apk \
-             "$GITHUB_WORKSPACE/db-world-${{ steps.ver.outputs.name }}.apk"
+             "$GITHUB_WORKSPACE/db-world-${VERSION_NAME}.apk"
 
       - name: Write version.json (updater metadata)
         env:
@@ -350,14 +326,43 @@ jobs:
              > "$GITHUB_WORKSPACE/version.json"
           cat "$GITHUB_WORKSPACE/version.json"
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-release-files
+          path: |
+            db-world-*.apk
+            version.json
+          if-no-files-found: error
+          # The signed APK is published on the Release anyway; no need to keep a copy here.
+          retention-days: 1
+
+  android-release:
+    name: Android · publish APK release
+    needs: [resolve-source, android-build, backend-deploy, frontend-deploy]
+    if: >-
+      ${{ always() && !cancelled() && github.event.inputs.android == 'true'
+          && needs.android-build.result == 'success'
+          && (github.event.inputs.backend != 'true' || needs.backend-deploy.result == 'success')
+          && (github.event.inputs.frontend != 'true' || needs.frontend-deploy.result == 'success') }}
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-release-files
+          path: release
+
       - name: Publish GitHub Release
         # Pinned to a full commit SHA: a mutable tag on a third-party action can be
         # repointed at malicious code, and this job holds contents:write. v3 = 3d0d988.
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3
         with:
-          tag_name: v${{ steps.ver.outputs.name }}
-          name: v${{ steps.ver.outputs.name }}
+          tag_name: v${{ needs.android-build.outputs.version }}
+          name: v${{ needs.android-build.outputs.version }}
+          target_commitish: ${{ needs.resolve-source.outputs.revision }}
           generate_release_notes: true
           files: |
-            db-world-*.apk
-            version.json
+            release/db-world-*.apk
+            release/version.json

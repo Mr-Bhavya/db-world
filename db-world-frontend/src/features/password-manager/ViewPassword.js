@@ -1,6 +1,6 @@
-import React, { memo, useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -9,8 +9,8 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 
 import {
   Box, Button, Chip, CircularProgress, Container, Dialog,
-  DialogActions, DialogContent, DialogTitle, Divider, IconButton,
-  InputAdornment, Skeleton, Stack, TextField, Tooltip, Typography,
+  DialogContent, DialogTitle, Divider, IconButton,
+  InputAdornment, MenuItem, Skeleton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
   useMediaQuery, useTheme,
 } from '@mui/material';
 
@@ -18,24 +18,30 @@ import {
   AddRounded, ArrowBackRounded, CheckCircleRounded, ContentCopyRounded,
   DeleteOutlineRounded, EditRounded, ErrorOutlineRounded,
   LockRounded, SearchRounded, Visibility, VisibilityOff, ClearRounded,
-  AutoAwesomeRounded, CloudOffRounded, LockOpenRounded,
+  AutoAwesomeRounded, CloudOffRounded, LockOpenRounded, DnsRounded, StickyNote2Rounded,
+  WarningAmberRounded, HistoryRounded,
 } from '@mui/icons-material';
 
 import BrandLogo, { domainFromUrl } from '@shared/brand/BrandLogo';
+import { looksLikeSite, withScheme, isValidUrl, siteKey, findDuplicate, FIELD_TYPES, isSecretField } from './entryUtils';
+import FieldValue from './FieldValue';
+import PasswordHistoryDialog, { historyQueryKey } from './PasswordHistoryDialog';
+import useSiteFromName from './useSiteFromName';
 
 import { useT, getFieldSx } from '@shared/theme';
 import Constants from '@shared/constants';
 import usePageMeta from '@shared/hooks/usePageMeta';
 
 import {
-  getCredential, updateCredential, deleteCredentialByCredentialId, deleteHostById,
+  updateCredential, deleteCredentialByCredentialId, deleteHostById,
 } from '@shared/services/ApiServices';
 import CommonServices from '@shared/services/CommonServices';
 
-import { useAuth } from '@features/auth/context/Authentication';
 import { analyzeVault, STRENGTH_LEVELS, generatePassword } from './passwordUtils';
-import { VaultAurora, GlassPanel, StrengthMeter, useScrollTop, goBackOr } from './vaultShared';
-import { cacheVault, readOfflineVault } from './offline/vaultCache';
+import { VaultAurora, GlassPanel, StrengthMeter, useScrollTop, goBackOr, ConfirmDialog, ResponsiveDialogActions, iconButtonSx } from './vaultShared';
+import useVaultQuery, { useVaultOffline, readAllSecrets, VAULT_QUERY_KEY, TRASH_QUERY_KEY } from './useVault';
+import useSecret from './useSecret';
+import fetchEditSecrets from './editSecrets';
 
 // Compact "3 min ago" for the offline-snapshot banner.
 const relativeTime = (ts) => {
@@ -52,11 +58,28 @@ const relativeTime = (ts) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const editSchema = z.object({
-  username: z.string().min(1, 'Username is required'),
+  name: z.string().optional().default(''),
+  type: z.enum(['LOGIN', 'SERVER', 'NOTE']).default('LOGIN'),
+  url: z.string().trim().optional().default(''),
+  username: z.string().optional().default(''),
   password: z.string().optional().default(''),
   pin: z.string().optional().default(''),
   notes: z.string().optional().default(''),
+}).superRefine((v, ctx) => {
+  if (v.url && !isValidUrl(v.url)) {
+    ctx.addIssue({ code: 'custom', path: ['url'], message: 'Enter a site like example.com, or leave it empty' });
+  }
+  if (v.type !== 'NOTE' && !v.username.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['username'], message: 'Username is required' });
+  }
 });
+
+// What each kind of entry looks like in the list and in the edit dialog.
+const TYPE_META = {
+  LOGIN:  { label: 'Login',  Icon: LockRounded },
+  SERVER: { label: 'Server', Icon: DnsRounded },
+  NOTE:   { label: 'Note',   Icon: StickyNote2Rounded },
+};
 
 const hasValue = (v) => v !== null && v !== undefined && String(v).trim() !== '';
 const hasPinValue = (v) => hasValue(v) && String(v).trim() !== '0';
@@ -75,17 +98,12 @@ const getMonoValueSx = (T, visible) => ({
   overflowWrap: 'anywhere', wordBreak: 'break-word',
 });
 
-const iconButtonSx = (T, hoverColor) => ({
-  width: 36, height: 36, color: T.textMuted, flexShrink: 0, borderRadius: 2,
-  '&:hover': { color: hoverColor || T.teal, bgcolor: T.bg === '#000000' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)' },
-});
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Small pieces
 // ─────────────────────────────────────────────────────────────────────────────
 
 const HostAvatar = memo(({ host, size = 38 }) => (
-  <BrandLogo logoDomain={domainFromUrl(host)} companyName={host} size={size} radius={2} />
+  <BrandLogo logoDomain={looksLikeSite(host) ? domainFromUrl(host) : ''} companyName={host} size={size} radius={2} />
 ));
 HostAvatar.displayName = 'HostAvatar';
 
@@ -102,15 +120,15 @@ const StrengthDot = ({ level, reused }) => {
   );
 };
 
-const CopyBtn = memo(({ value, label, copied, onCopy, T }) => (
+const CopyBtn = memo(({ label, copied, onCopy, disabled = false, T }) => (
   <Tooltip title={copied ? 'Copied!' : `Copy ${label}`}>
     <span>
       <IconButton
         size="small"
-        onClick={() => onCopy(value)}
-        disabled={!hasValue(value)}
+        onClick={onCopy}
+        disabled={disabled}
         aria-label={`Copy ${label}`}
-        sx={{ ...iconButtonSx(T, copied ? '#22c55e' : T.teal), color: copied ? '#22c55e' : T.textMuted, opacity: hasValue(value) ? 1 : 0.45 }}
+        sx={{ ...iconButtonSx(T, copied ? '#22c55e' : T.teal), color: copied ? '#22c55e' : T.textMuted, opacity: disabled ? 0.45 : 1 }}
       >
         {copied ? <CheckCircleRounded fontSize="small" /> : <ContentCopyRounded fontSize="small" />}
       </IconButton>
@@ -119,10 +137,25 @@ const CopyBtn = memo(({ value, label, copied, onCopy, T }) => (
 ));
 CopyBtn.displayName = 'CopyBtn';
 
-const SecretValueRow = memo(({ label, value, maskedText = '••••••••', copied, copiedKey, onCopy, T }) => {
-  const [visible, setVisible] = useState(false);
-  if (!hasValue(value)) return null;
-  const displayValue = String(value);
+// A secret the list only knows exists (hasPassword, hasPin, hasNotes): masked until Show or Copy
+// fetches it through useSecret, which drops it again after 30 seconds.
+const SecretValueRow = memo(({ label, credentialId, field, maskedText = '••••••••', multiline = false, copied, copiedKey, onCopied, T }) => {
+  const secret = useSecret(credentialId, field);
+  const [wantVisible, setWantVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const visible = wantVisible && secret.value != null;
+  const displayValue = secret.value ?? '';
+  // Dropped after 30 s: masked again, and a later Copy does not show it.
+  useEffect(() => { if (secret.value == null) setWantVisible(false); }, [secret.value]);
+
+  const toggle = async () => {
+    if (visible) { setWantVisible(false); secret.hide(); return; }
+    setBusy(true);
+    try { await secret.reveal(); setWantVisible(true); } catch { notify.error(`Could not load the ${label.toLowerCase()}`); } finally { setBusy(false); }
+  };
+  const copy = async () => {
+    try { await secret.copy(); onCopied(copiedKey); } catch { notify.error('Copy failed'); }
+  };
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: { xs: 0.75, sm: 1 }, rowGap: 0.35, py: 0.38, minWidth: 0 }}>
@@ -136,15 +169,17 @@ const SecretValueRow = memo(({ label, value, maskedText = '•••••••
       >
         {label}
       </Typography>
-      <Typography sx={getMonoValueSx(T, visible)} title={visible ? displayValue : ''}>
+      <Typography sx={{ ...getMonoValueSx(T, visible), whiteSpace: multiline && visible ? 'pre-wrap' : undefined }} title={visible && !multiline ? displayValue : ''}>
         {visible ? displayValue : maskedText}
       </Typography>
       <Tooltip title={visible ? `Hide ${label}` : `Show ${label}`}>
-        <IconButton size="small" onClick={() => setVisible((v) => !v)} sx={iconButtonSx(T, T.teal)} aria-label={visible ? `Hide ${label}` : `Show ${label}`}>
-          {visible ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-        </IconButton>
+        <span>
+          <IconButton size="small" disabled={busy} onClick={toggle} sx={iconButtonSx(T, T.teal)} aria-label={visible ? `Hide ${label}` : `Show ${label}`}>
+            {busy ? <CircularProgress size={16} sx={{ color: T.teal }} /> : visible ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+          </IconButton>
+        </span>
       </Tooltip>
-      <CopyBtn value={displayValue} label={label} copied={copied === copiedKey} onCopy={(v) => onCopy(v, copiedKey)} T={T} />
+      <CopyBtn label={label} copied={copied === copiedKey} onCopy={copy} disabled={busy} T={T} />
     </Box>
   );
 });
@@ -152,19 +187,29 @@ SecretValueRow.displayName = 'SecretValueRow';
 
 const EditCustomFieldRow = memo(({ field, index, onChange, onRemove, T, FIELD }) => {
   const [showVal, setShowVal] = useState(false);
+  const secret = isSecretField(field);
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'minmax(120px, 0.42fr) minmax(0, 1fr) auto' }, gap: 1, alignItems: 'flex-start', minWidth: 0 }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'minmax(100px, 0.38fr) 116px minmax(0, 1fr) auto' }, gap: 1, alignItems: 'flex-start', minWidth: 0 }}>
       <TextField size="small" label="Label" value={field.fieldKey ?? ''} onChange={(e) => onChange(index, 'fieldKey', e.target.value)} sx={FIELD} />
       <TextField
-        size="small" label="Value" type={showVal ? 'text' : 'password'} value={field.fieldValue ?? ''}
+        select size="small" label="Type" value={field.fieldType ?? 'HIDDEN'}
+        onChange={(e) => onChange(index, 'fieldType', e.target.value)} sx={FIELD}
+      >
+        {FIELD_TYPES.map((t) => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}
+      </TextField>
+      <TextField
+        size="small" label="Value" value={field.fieldValue ?? ''}
         onChange={(e) => onChange(index, 'fieldValue', e.target.value)}
-        InputProps={{ endAdornment: (
+        // multiline so a pasted key keeps its line breaks; masked with CSS, as type=password is single-line
+        multiline={secret} minRows={1} maxRows={8}
+        slotProps={{ htmlInput: { style: secret && !showVal ? { WebkitTextSecurity: 'disc' } : undefined } }}
+        InputProps={secret ? { endAdornment: (
           <InputAdornment position="end">
             <IconButton size="small" onClick={() => setShowVal((v) => !v)} sx={{ color: T.teal }} aria-label="Toggle value visibility">
               {showVal ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
             </IconButton>
           </InputAdornment>
-        ) }}
+        ) } : undefined}
         sx={FIELD}
       />
       <Tooltip title="Remove">
@@ -177,17 +222,54 @@ const EditCustomFieldRow = memo(({ field, index, onChange, onRemove, T, FIELD })
 });
 EditCustomFieldRow.displayName = 'EditCustomFieldRow';
 
-const ResponsiveDialogActions = ({ children }) => (
-  <DialogActions sx={{ px: { xs: 2, sm: 3 }, pb: { xs: 2, sm: 2.5 }, gap: 1, flexDirection: { xs: 'column-reverse', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, '& > button': { width: { xs: '100%', sm: 'auto' }, minHeight: 44 } }}>
-    {children}
-  </DialogActions>
-);
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Edit dialog
 // ─────────────────────────────────────────────────────────────────────────────
 
-const EditDialog = ({ target, onClose }) => {
+const DIALOG_PAPER = (T, fullScreen) => ({ sx: { bgcolor: T.bg, border: fullScreen ? 'none' : `1px solid ${T.glassBorder}`, borderRadius: fullScreen ? 0 : 3, backgroundImage: 'none' } });
+
+// Opens with a loader while the secrets come in. If they cannot be read, there is no form: a form
+// with blanks in place of the real values would wipe them on save.
+const EditDialog = ({ target, vault, onClose }) => {
+  const T = useT();
+  const { data: secrets, isError, refetch, isFetching } = useQuery({
+    queryKey: ['pm-edit-secrets', target.cred.id],
+    queryFn: () => fetchEditSecrets(target.cred, readAllSecrets),
+    // Held only while the dialog is open, and fetched once: the read counts against the reveal limit.
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  if (secrets) return <EditForm target={target} secrets={secrets} vault={vault} onClose={onClose} />;
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth PaperProps={DIALOG_PAPER(T, false)}>
+      <DialogContent sx={{ textAlign: 'center', py: 4 }}>
+        {isError && !isFetching ? (
+          <>
+            <ErrorOutlineRounded sx={{ fontSize: 40, color: '#f87171', mb: 1.5 }} />
+            <Typography sx={{ color: T.textPrimary, fontWeight: 800, mb: 0.5 }}>Could not open this entry</Typography>
+            <Typography sx={{ color: T.textMuted, fontSize: '0.85rem', mb: 2 }}>Its saved values could not be loaded, so it cannot be edited right now.</Typography>
+            <Stack direction="row" spacing={1} justifyContent="center">
+              <Button onClick={onClose} sx={{ color: T.textMuted, fontWeight: 700 }}>Close</Button>
+              <Button onClick={() => refetch()} sx={{ color: T.teal, fontWeight: 800 }}>Try again</Button>
+            </Stack>
+          </>
+        ) : (
+          <>
+            <CircularProgress size={28} sx={{ color: T.teal, mb: 1.5 }} />
+            <Typography sx={{ color: T.textMuted, fontSize: '0.85rem' }} aria-live="polite">Opening {target.cred.name || target.host}…</Typography>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+const EditForm = ({ target, secrets, vault, onClose }) => {
   const T = useT();
   const FIELD = getFieldSx(T);
   const theme = useTheme();
@@ -196,39 +278,65 @@ const EditDialog = ({ target, onClose }) => {
 
   const [showPw, setShowPw] = useState(false);
   const [showPin, setShowPin] = useState(false);
-  const [customFields, setCustomFields] = useState((target?.cred?.customFields ?? []).map((f) => ({ ...f })));
+  const [customFields, setCustomFields] = useState(secrets.customFields);
 
   const { control, handleSubmit, watch, setValue, formState: { errors } } = useForm({
     resolver: zodResolver(editSchema),
     defaultValues: {
+      name: target?.cred?.name ?? '',
+      type: target?.cred?.type ?? 'LOGIN',
+      url: target?.cred?.url ?? '',
       username: target?.cred?.username ?? '',
-      password: target?.cred?.password ?? '',
-      pin: hasPinValue(target?.cred?.pin) ? String(target.cred.pin) : '',
-      notes: target?.cred?.notes ?? '',
+      password: secrets.password ?? '',
+      pin: hasPinValue(secrets.pin) ? String(secrets.pin) : '',
+      notes: secrets.notes ?? '',
     },
   });
 
   const pwValue = watch('password');
+  const [name, type, url, username] = watch(['name', 'type', 'url', 'username']);
+
+  // A site that is already saved is left alone; an entry with none can find one from its name.
+  const setUrl = useCallback((v) => setValue('url', v, { shouldValidate: false }), [setValue]);
+  const { autoSite, suggestion, detecting, markTyped, dropSite, takeSuggestion } = useSiteFromName({
+    name, enabled: type !== 'NOTE', setUrl, startTouched: !!target?.cred?.url,
+  });
+
+  const duplicate = useMemo(
+    () => findDuplicate(vault, { url, name, username, ignoreId: target?.cred?.id }),
+    [vault, url, name, username, target?.cred?.id],
+  );
 
   const { mutate, isPending } = useMutation({
     mutationFn: (data) => updateCredential(target.pmId, {
       id: target.cred.id, ...data,
-      customFields: customFields.map((f) => ({ ...f, fieldKey: f.fieldKey?.trim() ?? '', fieldValue: f.fieldValue ?? '' })).filter((f) => f.fieldKey),
+      // A secret the entry did not have stays left out while it is still blank: left out is "keep
+      // what is stored" on the server (an old "0" PIN, say), blank would overwrite it.
+      password: target.cred.hasPassword || data.password ? data.password : undefined,
+      pin: target.cred.hasPin || data.pin ? data.pin : undefined,
+      notes: target.cred.hasNotes || data.notes ? data.notes : undefined,
+      url: data.url ? withScheme(data.url) : '',   // blank removes the site
+      customFields: customFields.map((f) => ({ ...f, fieldKey: f.fieldKey?.trim() ?? '', fieldValue: f.fieldValue ?? '', fieldType: f.fieldType ?? 'HIDDEN' })).filter((f) => f.fieldKey),
     }),
-    onSuccess: () => { notify.success('Credential updated'); queryClient.invalidateQueries({ queryKey: ['pm-vault'] }); onClose(); },
+    onSuccess: () => {
+      notify.success('Credential updated');
+      queryClient.invalidateQueries({ queryKey: VAULT_QUERY_KEY });
+      // A changed password adds a history row and may trim another: drop the cached list.
+      queryClient.invalidateQueries({ queryKey: historyQueryKey(target.cred.id) });
+      onClose();
+    },
     onError: (err) => notify.error(err?.response?.data?.message ?? 'Failed to update'),
   });
 
   const updateField = useCallback((i, k, v) => setCustomFields((p) => p.map((f, idx) => (idx === i ? { ...f, [k]: v } : f))), []);
   const removeField = useCallback((i) => setCustomFields((p) => p.filter((_, idx) => idx !== i)), []);
-  const addField = useCallback(() => setCustomFields((p) => [...p, { fieldKey: '', fieldValue: '' }]), []);
+  const addField = useCallback(() => setCustomFields((p) => [...p, { fieldKey: '', fieldValue: '', fieldType: 'HIDDEN' }]), []);
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen}
-      PaperProps={{ sx: { bgcolor: T.bg, border: fullScreen ? 'none' : `1px solid ${T.glassBorder}`, borderRadius: fullScreen ? 0 : 3, backgroundImage: 'none' } }}>
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen} PaperProps={DIALOG_PAPER(T, fullScreen)}>
       <DialogTitle sx={{ px: { xs: 2, sm: 3 }, pt: { xs: 2, sm: 2.5 }, pb: 1.25 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-          <BrandLogo logoDomain={domainFromUrl(target.host)} companyName={target.host} size={42} radius={2.5} />
+          <BrandLogo logoDomain={looksLikeSite(target.host) ? domainFromUrl(target.host) : ''} companyName={target.host} size={42} radius={2.5} />
           <Box sx={{ minWidth: 0 }}>
             <Typography sx={{ color: T.textPrimary, fontWeight: 900, fontSize: '1.08rem', lineHeight: 1.2 }}>
               Edit Credential
@@ -241,9 +349,47 @@ const EditDialog = ({ target, onClose }) => {
       </DialogTitle>
 
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '12px !important', px: { xs: 2, sm: 3 } }}>
-        <Controller name="username" control={control} render={({ field }) => (
-          <TextField {...field} label="Username / Email" size="small" error={!!errors.username} helperText={errors.username?.message} sx={FIELD} />
+        <Controller name="type" control={control} render={({ field }) => (
+          <ToggleButtonGroup exclusive fullWidth size="small" value={field.value} aria-label="Entry type"
+            onChange={(_, v) => { if (v) field.onChange(v); }}
+            sx={{ '& .MuiToggleButton-root': { color: T.textMuted, borderColor: T.glassBorder, fontWeight: 700, gap: 0.75, textTransform: 'none', '&.Mui-selected': { color: T.teal, bgcolor: T.tealBg, borderColor: `${T.teal}66` } } }}>
+            {Object.entries(TYPE_META).map(([value, { label, Icon }]) => (
+              <ToggleButton key={value} value={value}><Icon sx={{ fontSize: 17 }} />{label}</ToggleButton>
+            ))}
+          </ToggleButtonGroup>
         )} />
+        <Box>
+          <Controller name="name" control={control} render={({ field }) => (
+            <TextField {...field} fullWidth label="Name" size="small" placeholder={target.host} autoComplete="off"
+              InputProps={{ endAdornment: (
+                <InputAdornment position="end">
+                  {detecting ? <CircularProgress size={16} sx={{ color: T.teal }} />
+                    : siteKey(url) ? <BrandLogo logoDomain={siteKey(url)} companyName={name} size={24} radius={1.5} /> : null}
+                </InputAdornment>
+              ) }} sx={FIELD} />
+          )} />
+          {(autoSite || suggestion) && (
+            <Box sx={{ pt: 1 }}>
+              {autoSite ? (
+                <Chip size="small" label={`${autoSite.domain} · site found`} onDelete={dropSite}
+                  sx={{ color: T.textPrimary, bgcolor: T.tealBg, border: `1px solid ${T.teal}44`, fontWeight: 700, '& .MuiChip-deleteIcon': { color: T.textMuted } }} />
+              ) : (
+                <Chip size="small" clickable variant="outlined" onClick={takeSuggestion} label={`Use ${suggestion.domain}?`}
+                  sx={{ color: T.teal, borderColor: `${T.teal}66`, fontWeight: 700 }} />
+              )}
+            </Box>
+          )}
+        </Box>
+        <Controller name="url" control={control} render={({ field }) => (
+          <TextField {...field} label={type === 'SERVER' ? 'Address (optional)' : 'Website (optional)'} size="small" placeholder="example.com" autoComplete="off"
+            error={!!errors.url} helperText={errors.url?.message}
+            onChange={(e) => { markTyped(); field.onChange(e); }} sx={FIELD} />
+        )} />
+        {type !== 'NOTE' && (
+          <Controller name="username" control={control} render={({ field }) => (
+            <TextField {...field} label={type === 'SERVER' ? 'Server user' : 'Username / Email'} size="small" error={!!errors.username} helperText={errors.username?.message} sx={FIELD} />
+          )} />
+        )}
         <Box>
           <Controller name="password" control={control} render={({ field }) => (
             <TextField {...field} fullWidth label="Password" size="small" type={showPw ? 'text' : 'password'}
@@ -261,7 +407,18 @@ const EditDialog = ({ target, onClose }) => {
               ) }} sx={FIELD} />
           )} />
           {pwValue ? <Box sx={{ pt: 1, px: 0.25 }}><StrengthMeter password={pwValue} /></Box> : null}
+          {!pwValue && type !== 'NOTE' && (
+            <Typography sx={{ mt: 0.75, ml: 0.25, display: 'flex', alignItems: 'center', gap: 0.5, fontSize: '0.74rem', fontWeight: 600, color: '#f59e0b' }}>
+              <WarningAmberRounded sx={{ fontSize: 15 }} /> No password yet: this will be saved without one.
+            </Typography>
+          )}
         </Box>
+        {duplicate && (
+          <Typography role="alert" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: '0.8rem', fontWeight: 700, color: '#f87171' }}>
+            <WarningAmberRounded sx={{ fontSize: 17 }} />
+            You already have this entry{duplicate.pm?.host ? ` (${duplicate.pm.host})` : ''}. Change the name or username.
+          </Typography>
+        )}
         <Controller name="pin" control={control} render={({ field }) => (
           <TextField {...field} label="PIN" size="small" type={showPin ? 'text' : 'password'} inputProps={{ inputMode: 'numeric', autoComplete: 'off' }}
             InputProps={{ endAdornment: (
@@ -297,7 +454,7 @@ const EditDialog = ({ target, onClose }) => {
 
       <ResponsiveDialogActions>
         <Button onClick={onClose} sx={{ color: T.textMuted, fontWeight: 700 }}>Cancel</Button>
-        <Button variant="contained" onClick={handleSubmit((d) => mutate(d))} disabled={isPending}
+        <Button variant="contained" onClick={handleSubmit((d) => mutate(d))} disabled={isPending || !!duplicate}
           startIcon={isPending ? <CircularProgress size={14} color="inherit" /> : null}
           sx={{ bgcolor: T.teal, color: '#fff', fontWeight: 800, borderRadius: 2, '&:hover': { bgcolor: '#0f766e' } }}>
           {isPending ? 'Saving…' : 'Save Changes'}
@@ -308,55 +465,36 @@ const EditDialog = ({ target, onClose }) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Confirm delete
-// ─────────────────────────────────────────────────────────────────────────────
-
-const ConfirmDialog = ({ title, body, loading, onConfirm, onClose }) => {
-  const T = useT();
-  const theme = useTheme();
-  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
-
-  return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth fullScreen={fullScreen}
-      PaperProps={{ sx: { bgcolor: T.bg, border: fullScreen ? 'none' : `1px solid ${T.glassBorder}`, borderRadius: fullScreen ? 0 : 3, backgroundImage: 'none' } }}>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#f87171', fontWeight: 800, px: { xs: 2, sm: 3 } }}>
-        <ErrorOutlineRounded /> {title}
-      </DialogTitle>
-      <DialogContent sx={{ px: { xs: 2, sm: 3 } }}>
-        <Typography sx={{ color: T.textMuted, fontSize: '0.9rem', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{body}</Typography>
-      </DialogContent>
-      <ResponsiveDialogActions>
-        <Button onClick={onClose} sx={{ color: T.textMuted, fontWeight: 700 }}>Cancel</Button>
-        <Button variant="contained" onClick={onConfirm} disabled={loading}
-          startIcon={loading ? <CircularProgress size={14} color="inherit" /> : null}
-          sx={{ bgcolor: '#ef4444', color: '#fff', fontWeight: 800, borderRadius: 2, '&:hover': { bgcolor: '#dc2626' } }}>
-          {loading ? 'Deleting…' : 'Delete'}
-        </Button>
-      </ResponsiveDialogActions>
-    </Dialog>
-  );
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Credential card
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CredentialCard = memo(({ cred, pmId, host, flag, T, onEdit, onDelete }) => {
+const CredentialCard = memo(({ cred, pmId, host, flag, T, readOnly, onEdit, onDelete, onHistory }) => {
   const [copiedKey, setCopiedKey] = useState('');
 
+  const tick = useCallback((key) => { setCopiedKey(key); setTimeout(() => setCopiedKey(''), 1400); }, []);
+  // For what the list shows in the clear (username, TEXT and URL fields). Secrets copy through useSecret.
   const copy = useCallback(async (text, key) => {
     if (!hasValue(text)) return;
     const res = await CommonServices.handleCopy(String(text));
-    if (res.success) { setCopiedKey(key); setTimeout(() => setCopiedKey(''), 1400); }
+    if (res.success) tick(key);
     else notify.error('Copy failed');
-  }, []);
+  }, [tick]);
 
+  // A hidden value is not in the list (fieldValue is null), so the field shows whenever it has a label.
   const visibleCustomFields = useMemo(
-    () => (cred.customFields ?? []).filter((f) => hasValue(f.fieldKey) && hasValue(f.fieldValue)),
+    // A hidden field the list says is empty (hasValue false) has nothing to reveal: no masked row for it.
+    () => (cred.customFields ?? []).filter((f) => hasValue(f.fieldKey) && (isSecretField(f) ? f.hasValue !== false : hasValue(f.fieldValue))),
     [cred.customFields]
   );
 
-  const hasAnySecret = hasValue(cred.password) || hasPinValue(cred.pin) || visibleCustomFields.length > 0;
+  // Under the username: the entry's own name when it says more than the site does, and its kind.
+  const showName = !!(cred.username && cred.name && cred.name.trim().toLowerCase() !== (host ?? '').trim().toLowerCase());
+  const { Icon: TypeIcon, label: typeLabel } = TYPE_META[cred.type] ?? TYPE_META.LOGIN;
+  const showSubline = showName || (cred.type && cred.type !== 'LOGIN');
+
+  const hasAnySecret = cred.hasPassword || cred.hasPin || cred.hasNotes || visibleCustomFields.length > 0;
+  // A note has no password to keep a history of.
+  const hasHistory = cred.type !== 'NOTE';
 
   return (
     <Box sx={{
@@ -365,20 +503,39 @@ const CredentialCard = memo(({ cred, pmId, host, flag, T, onEdit, onDelete }) =>
       border: `1px solid ${T.glassBorder}`, transition: 'border-color .2s, background-color .2s', minWidth: 0,
       '&:hover': { borderColor: 'rgba(13,148,136,0.34)', bgcolor: T.bg === '#000000' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)' },
     }}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto auto auto', alignItems: 'center', gap: { xs: 0.5, sm: 0.75 }, mb: hasAnySecret ? 0.75 : 0, minWidth: 0 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: `auto minmax(0, 1fr)${' auto'.repeat(hasHistory ? 4 : 3)}`, alignItems: 'center', gap: { xs: 0.5, sm: 0.75 }, mb: hasAnySecret ? 0.75 : 0, minWidth: 0 }}>
         {flag ? <StrengthDot {...flag} /> : <Box sx={{ width: 9 }} />}
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ color: T.textPrimary, fontWeight: 800, fontSize: { xs: '0.88rem', sm: '0.94rem' }, lineHeight: 1.35, ...getTextClampSx(2) }} title={cred.username}>
-            {cred.username || 'No username'}
+            {cred.username || cred.name || 'No username'}
           </Typography>
+          {showSubline ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0, mt: 0.1 }}>
+              {cred.type && cred.type !== 'LOGIN' && (
+                <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4, color: T.teal, fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.4, flexShrink: 0 }}>
+                  <TypeIcon sx={{ fontSize: 13 }} />{typeLabel}
+                </Box>
+              )}
+              {showName && (
+                <Typography sx={{ color: T.textMuted, fontSize: '0.74rem', ...getTextClampSx(1) }} title={cred.name}>{cred.name}</Typography>
+              )}
+            </Box>
+          ) : null}
           {flag?.reused && (
             <Typography sx={{ fontSize: '0.66rem', fontWeight: 800, color: '#ef4444', textTransform: 'uppercase', letterSpacing: 0.5 }}>Reused</Typography>
           )}
         </Box>
-        <CopyBtn value={cred.username} label="username" copied={copiedKey === 'username'} onCopy={(v) => copy(v, 'username')} T={T} />
+        <CopyBtn label="username" copied={copiedKey === 'username'} onCopy={() => copy(cred.username, 'username')} disabled={!hasValue(cred.username)} T={T} />
         <Tooltip title="Edit credential">
           <IconButton size="small" onClick={() => onEdit({ pmId, cred, host })} sx={iconButtonSx(T, T.teal)} aria-label="Edit credential"><EditRounded fontSize="small" /></IconButton>
         </Tooltip>
+        {hasHistory && (
+          <Tooltip title={readOnly ? 'Password history is unavailable offline' : 'Password history'}>
+            <span>
+              <IconButton size="small" disabled={readOnly} onClick={() => onHistory({ credId: cred.id, label: cred.name || cred.username, host })} sx={{ ...iconButtonSx(T, T.teal), opacity: readOnly ? 0.45 : 1 }} aria-label="Password history"><HistoryRounded fontSize="small" /></IconButton>
+            </span>
+          </Tooltip>
+        )}
         <Tooltip title="Delete credential">
           <IconButton size="small" onClick={() => onDelete({ credId: cred.id, label: cred.username || 'this credential' })} sx={iconButtonSx(T, '#f87171')} aria-label="Delete credential"><DeleteOutlineRounded fontSize="small" /></IconButton>
         </Tooltip>
@@ -386,21 +543,24 @@ const CredentialCard = memo(({ cred, pmId, host, flag, T, onEdit, onDelete }) =>
 
       {hasAnySecret && (
         <Stack spacing={0.25} sx={{ minWidth: 0, mt: 0.35, pl: { xs: 0, sm: 1.75 } }}>
-          <SecretValueRow label="Password" value={cred.password} maskedText="••••••••••••" copied={copiedKey} copiedKey="password" onCopy={copy} T={T} />
-          {hasPinValue(cred.pin) && (
-            <SecretValueRow label="PIN" value={cred.pin} maskedText="••••" copied={copiedKey} copiedKey="pin" onCopy={copy} T={T} />
+          {cred.hasPassword && (
+            <SecretValueRow label="Password" credentialId={cred.id} field="password" maskedText="••••••••••••" copied={copiedKey} copiedKey="password" onCopied={tick} T={T} />
+          )}
+          {cred.hasPin && (
+            <SecretValueRow label="PIN" credentialId={cred.id} field="pin" maskedText="••••" copied={copiedKey} copiedKey="pin" onCopied={tick} T={T} />
           )}
           {visibleCustomFields.map((f, index) => {
             const id = f.id ?? `${f.fieldKey}-${index}`;
-            return <SecretValueRow key={id} label={f.fieldKey || 'Custom'} value={f.fieldValue} maskedText="••••••" copied={copiedKey} copiedKey={`custom-${id}`} onCopy={copy} T={T} />;
+            const key = `custom-${id}`;
+            return (
+              <FieldValue key={id} field={f} copyKey={key} copied={copiedKey === key} onCopy={copy} onCopied={tick}
+                credentialId={cred.id} secretField={f.id ? `custom:${f.id}` : undefined} />
+            );
           })}
+          {cred.hasNotes && (
+            <SecretValueRow label="Notes" credentialId={cred.id} field="notes" multiline copied={copiedKey} copiedKey="notes" onCopied={tick} T={T} />
+          )}
         </Stack>
-      )}
-
-      {hasValue(cred.notes) && (
-        <Box sx={{ mt: 1.1, pt: 1, borderTop: `1px solid ${T.glassBorder}` }}>
-          <Typography sx={{ color: T.textMuted, fontSize: { xs: '0.76rem', sm: '0.8rem' }, lineHeight: 1.5, fontStyle: 'italic', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{cred.notes}</Typography>
-        </Box>
       )}
     </Box>
   );
@@ -411,7 +571,7 @@ CredentialCard.displayName = 'CredentialCard';
 // Host card
 // ─────────────────────────────────────────────────────────────────────────────
 
-const HostCard = memo(({ entry, flags, T, onEdit, onDeleteCred, onDeleteHost }) => {
+const HostCard = memo(({ entry, flags, T, readOnly, onEdit, onDeleteCred, onDeleteHost, onHistory }) => {
   const credentialCount = entry.credentials?.length ?? 0;
   return (
     <GlassPanel sx={{ p: { xs: 1.5, sm: 2, md: 2.25 }, minWidth: 0 }}>
@@ -428,7 +588,7 @@ const HostCard = memo(({ entry, flags, T, onEdit, onDeleteCred, onDeleteHost }) 
       </Box>
       <Stack spacing={1.25}>
         {entry.credentials?.map((cred) => (
-          <CredentialCard key={cred.id} cred={cred} pmId={entry.id} host={entry.host} flag={flags?.[cred.id]} T={T} onEdit={onEdit} onDelete={onDeleteCred} />
+          <CredentialCard key={cred.id} cred={cred} pmId={entry.id} host={entry.host} flag={flags?.[cred.id]} T={T} readOnly={readOnly} onEdit={onEdit} onDelete={onDeleteCred} onHistory={onHistory} />
         ))}
       </Stack>
     </GlassPanel>
@@ -496,37 +656,15 @@ const ViewPassword = () => {
   const reduce = useReducedMotion();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { auth } = useAuth();
-  const userId = auth?.user?.id ?? auth?.user?.userId ?? auth?.user?.username ?? auth?.user?.email ?? null;
-
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all'); // all | weak | reused
   const [editTarget, setEditTarget] = useState(null);
+  const [historyTarget, setHistoryTarget] = useState(null);   // { credId, label, host }
   const [deleteCredTarget, setDelCred] = useState(null);
   const [deleteHostTarget, setDelHost] = useState(null);
-  const [offline, setOffline] = useState(null); // { syncedAt } | { locked } | { invalidated } | null
+  const offline = useVaultOffline(); // { syncedAt } | { locked } | { invalidated } | null
 
-  const { data: vault = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ['pm-vault'],
-    retry: false, // the offline fallback prompts for biometrics — never silently re-run it
-    staleTime: 2 * 60 * 1000,
-    queryFn: async () => {
-      try {
-        const data = (await getCredential()).data ?? [];
-        setOffline(null);
-        cacheVault(userId, data); // best-effort write-through snapshot (native only, no prompt)
-        return data;
-      } catch (err) {
-        // Server unreachable → try the encrypted offline snapshot (prompts biometric / device lock).
-        const res = await readOfflineVault(userId);
-        if (res.status === 'ok') { setOffline({ syncedAt: res.syncedAt }); return res.vault; }
-        if (res.status === 'locked') setOffline({ locked: true });
-        else if (res.status === 'invalidated') setOffline({ invalidated: true });
-        else setOffline(null);
-        throw err;
-      }
-    },
-  });
+  const { data: vault = [], isLoading, isError, refetch } = useVaultQuery();
 
   const { flags, weak, reused, total } = useMemo(() => analyzeVault(vault), [vault]);
 
@@ -542,8 +680,9 @@ const ViewPassword = () => {
 
         if (q && !hostMatch) {
           creds = creds.filter((c) => {
+            // The list has no notes to search (they are a secret now): the entry's name stands in.
             const u = c.username?.toLowerCase() ?? '';
-            const n = c.notes?.toLowerCase() ?? '';
+            const n = c.name?.toLowerCase() ?? '';
             const cf = c.customFields?.some((f) => (f.fieldKey?.toLowerCase() ?? '').includes(q));
             return u.includes(q) || n.includes(q) || cf;
           });
@@ -558,16 +697,22 @@ const ViewPassword = () => {
       .filter((entry) => (entry.credentials?.length ?? 0) > 0);
   }, [vault, search, filter, flags]);
 
+  // Both deletes move to Trash (the server soft-deletes); they come back from there for 30 days.
+  const afterTrash = () => {
+    queryClient.invalidateQueries({ queryKey: VAULT_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: TRASH_QUERY_KEY });
+  };
+
   const { mutate: deleteCred, isPending: deletingCred } = useMutation({
     mutationFn: (credId) => deleteCredentialByCredentialId(credId),
-    onSuccess: () => { notify.success('Credential deleted'); queryClient.invalidateQueries({ queryKey: ['pm-vault'] }); setDelCred(null); },
-    onError: () => notify.error('Failed to delete credential'),
+    onSuccess: () => { notify.success('Moved to Trash'); afterTrash(); setDelCred(null); },
+    onError: (err) => notify.error(err?.response?.data?.message ?? 'Failed to move to Trash'),
   });
 
   const { mutate: deleteHost, isPending: deletingHost } = useMutation({
     mutationFn: (pmId) => deleteHostById(pmId),
-    onSuccess: () => { notify.success('Entry deleted'); queryClient.invalidateQueries({ queryKey: ['pm-vault'] }); queryClient.invalidateQueries({ queryKey: ['pm-hosts'] }); setDelHost(null); },
-    onError: () => notify.error('Failed to delete entry'),
+    onSuccess: () => { notify.success('Moved to Trash'); afterTrash(); queryClient.invalidateQueries({ queryKey: ['pm-hosts'] }); setDelHost(null); },
+    onError: (err) => notify.error(err?.response?.data?.message ?? 'Failed to move to Trash'),
   });
 
   return (
@@ -620,7 +765,7 @@ const ViewPassword = () => {
         {!isLoading && vault.length > 0 && (
           <Box sx={{ mb: 3 }}>
             <TextField
-              fullWidth size="small" placeholder="Search site, username, notes…" value={search}
+              fullWidth size="small" placeholder="Search site, name, username…" value={search}
               onChange={(e) => setSearch(e.target.value)}
               InputProps={{
                 startAdornment: (<InputAdornment position="start"><SearchRounded sx={{ color: T.textMuted, fontSize: 19 }} /></InputAdornment>),
@@ -698,7 +843,7 @@ const ViewPassword = () => {
                 <motion.div key={entry.id} layout
                   initial={reduce ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
                   transition={{ duration: 0.26, delay: Math.min(i * 0.035, 0.18) }} style={{ minWidth: 0 }}>
-                  <HostCard entry={entry} flags={flags} T={T} onEdit={setEditTarget} onDeleteCred={setDelCred} onDeleteHost={setDelHost} />
+                  <HostCard entry={entry} flags={flags} T={T} readOnly={!!offline} onEdit={setEditTarget} onDeleteCred={setDelCred} onDeleteHost={setDelHost} onHistory={setHistoryTarget} />
                 </motion.div>
               ))}
             </Box>
@@ -706,12 +851,16 @@ const ViewPassword = () => {
         )}
       </Container>
 
-      {editTarget && <EditDialog target={editTarget} onClose={() => setEditTarget(null)} />}
+      {editTarget && <EditDialog target={editTarget} vault={vault} onClose={() => setEditTarget(null)} />}
+      {historyTarget && (
+        <PasswordHistoryDialog credentialId={historyTarget.credId} label={historyTarget.label} host={historyTarget.host}
+          onClose={() => setHistoryTarget(null)} />
+      )}
       {deleteCredTarget && (
-        <ConfirmDialog title="Delete Credential" body={`Remove "${deleteCredTarget.label}" from your vault? This cannot be undone.`} loading={deletingCred} onConfirm={() => deleteCred(deleteCredTarget.credId)} onClose={() => setDelCred(null)} />
+        <ConfirmDialog title="Delete Credential" body={`Remove "${deleteCredTarget.label}" from your vault? Moves to Trash for 30 days, and can be restored from there until then.`} confirmLabel="Move to Trash" loadingLabel="Moving…" loading={deletingCred} onConfirm={() => deleteCred(deleteCredTarget.credId)} onClose={() => setDelCred(null)} />
       )}
       {deleteHostTarget && (
-        <ConfirmDialog title="Delete Site Entry" body={`Remove all credentials for "${deleteHostTarget.host}"? This cannot be undone.`} loading={deletingHost} onConfirm={() => deleteHost(deleteHostTarget.pmId)} onClose={() => setDelHost(null)} />
+        <ConfirmDialog title="Delete Site Entry" body={`Remove all credentials for "${deleteHostTarget.host}"? Moves to Trash for 30 days, and can be restored from there until then.`} confirmLabel="Move to Trash" loadingLabel="Moving…" loading={deletingHost} onConfirm={() => deleteHost(deleteHostTarget.pmId)} onClose={() => setDelHost(null)} />
       )}
     </Box>
   );

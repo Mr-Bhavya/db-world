@@ -5,6 +5,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Getter
 @Setter
@@ -26,8 +28,17 @@ public class CustomFieldEntity {
     private String fieldKey;
 
     @Convert(converter = StringCryptoConverter.class)
-    @Column(name = "field_value", length = 512)
+    // LONGTEXT like CredentialEntity.password/notes: the value is AES-encrypted and base64
+    // encoded, so even a small secret outgrows 512 chars (an SSH private key is ~4.5 KB).
+    @Lob
+    @Column(name = "field_value", columnDefinition = "LONGTEXT")
     private String fieldValue;
+
+    // Null on rows from before types existed, which are HIDDEN. VARCHAR on purpose, as CredentialEntity.type.
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "field_type", length = 16)
+    private CustomFieldType fieldType;
 
     public CustomFieldEntity(String fieldKey, String fieldValue, CredentialEntity credential) {
         this.fieldKey = fieldKey;

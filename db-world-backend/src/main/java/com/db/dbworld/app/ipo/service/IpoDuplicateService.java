@@ -8,10 +8,13 @@ import com.db.dbworld.app.ipo.repository.IpoGmpHistoryRepository;
 import com.db.dbworld.app.ipo.repository.IpoListingRepository;
 import com.db.dbworld.app.ipo.repository.IpoSubscriptionHistoryRepository;
 import com.db.dbworld.app.ipo.repository.IpoUserApplicationRepository;
+import com.db.dbworld.core.exception.DbWorldException;
 import lombok.extern.log4j.Log4j2;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -38,8 +41,8 @@ import java.util.function.Function;
  * {@code ipo_user_application} — the last of which is real user data. Name similarity genuinely
  * produces false positives: a company's SME issue and its later mainboard issue carry a
  * byte-identical name and must stay two rows. So {@link #report()} proposes and
- * {@link #mergeAll()} applies, and every merge is reversible — the loser is tombstoned via
- * {@code mergedIntoId} rather than deleted, keeping its own identity and dates.
+ * {@link #mergeAll()} applies. The loser remains as a tombstone, but its child records move to the
+ * survivor, so restoring the row alone does not undo the merge.
  */
 @Log4j2
 @Service
@@ -104,7 +107,8 @@ public class IpoDuplicateService {
             rows.sort(survivorOrder());
             IpoListingEntity survivor = rows.get(0);
             List<IpoDuplicateDto.Row> losers = rows.subList(1, rows.size()).stream().map(this::toRow).toList();
-            clusters.add(new IpoDuplicateDto.Cluster(aliasKey, toRow(survivor), losers));
+            clusters.add(new IpoDuplicateDto.Cluster(aliasKey, toRow(survivor), losers,
+                    findConflicts(rows)));
         }
         clusters.sort(Comparator.comparingInt(IpoDuplicateDto.Cluster::size).reversed()
                 .thenComparing(IpoDuplicateDto.Cluster::aliasKey));
@@ -120,6 +124,12 @@ public class IpoDuplicateService {
     /** Applies only the named clusters — the "approve some, not all" path. */
     @Transactional
     public IpoDuplicateDto.MergeResult merge(List<String> aliasKeys) {
+        return merge(aliasKeys, false);
+    }
+
+    /** Applies a reviewed subset; overlapping natural keys are removed only after explicit approval. */
+    @Transactional
+    public IpoDuplicateDto.MergeResult merge(List<String> aliasKeys, boolean resolveConflicts) {
         int clusters = 0;
         int rows = 0;
         int applicationsMoved = 0;
@@ -134,30 +144,31 @@ public class IpoDuplicateService {
             }
             candidates.sort(survivorOrder());
             IpoListingEntity survivor = candidates.get(0);
+            for (int i = 0; i < candidates.size(); i++) {
+                for (int j = i + 1; j < candidates.size(); j++) {
+                    rejectDistinctIssues(candidates.get(i), candidates.get(j));
+                }
+            }
+            List<IpoDuplicateDto.Conflict> clusterConflicts = findConflicts(candidates);
+            if (!clusterConflicts.isEmpty() && !resolveConflicts) {
+                throw new DbWorldException(HttpStatus.CONFLICT,
+                        "Cannot merge IPOs: application or history records conflict; review them first");
+            }
+            clusterConflicts.forEach(this::deleteConflictingLoserRows);
+            applicationsDropped += clusterConflicts.stream()
+                    .filter(c -> c.type() == IpoDuplicateDto.ConflictType.APPLICATION)
+                    .mapToInt(IpoDuplicateDto.Conflict::count)
+                    .sum();
             for (IpoListingEntity loser : candidates.subList(1, candidates.size())) {
-                // Colliding rows are dropped BEFORE the repoint in every case: for applications
-                // because (user_id, ipo_id) is UNIQUE and the update would throw, and for the
-                // history tables because two rows for the same instant would draw a doubled series.
-                List<String> collidingApplications =
-                        userApplicationRepo.findCollidingIdsForMerge(survivor.getId(), loser.getId());
-                userApplicationRepo.deleteAllById(collidingApplications);
-                applicationsDropped += collidingApplications.size();
                 applicationsMoved += userApplicationRepo.repointToSurvivor(survivor.getId(), loser.getId());
 
-                gmpHistoryRepo.deleteAllById(
-                        gmpHistoryRepo.findCollidingIdsForMerge(survivor.getId(), loser.getId()));
                 gmpHistoryRepo.repointToSurvivor(survivor.getId(), loser.getId());
-                subHistoryRepo.deleteAllById(
-                        subHistoryRepo.findCollidingIdsForMerge(survivor.getId(), loser.getId()));
                 subHistoryRepo.repointToSurvivor(survivor.getId(), loser.getId());
-                financialRepo.deleteAllById(
-                        financialRepo.findCollidingIdsForMerge(survivor.getId(), loser.getId()));
                 financialRepo.repointToSurvivor(survivor.getId(), loser.getId());
                 changeEventRepo.repointToSurvivor(survivor.getId(), loser.getId());
 
                 fillMissingFrom(survivor, loser);
-                // Tombstone rather than delete: the loser keeps its own row, dates and match_key, so
-                // the merge can be undone by clearing merged_into_id and nothing is unrecoverable.
+                // Preserve the old row and key for existing links and subsequent source updates.
                 loser.setMergedIntoId(survivor.getId());
                 listingRepo.save(loser);
                 rows++;
@@ -173,6 +184,53 @@ public class IpoDuplicateService {
         log.info("IPO duplicate merge: clusters={} rowsMerged={} applicationsMoved={} applicationsDropped={}",
                 clusters, rows, applicationsMoved, applicationsDropped);
         return result;
+    }
+
+    private void rejectDistinctIssues(IpoListingEntity first, IpoListingEntity second) {
+        if ((first.getOpenDate() != null && second.getOpenDate() != null
+                && Math.abs(ChronoUnit.DAYS.between(first.getOpenDate(), second.getOpenDate()))
+                    > IpoIngestService.ALIAS_DATE_TOLERANCE_DAYS)
+                || (first.getIpoType() != null && second.getIpoType() != null
+                && !first.getIpoType().equalsIgnoreCase(second.getIpoType()))) {
+            throw new DbWorldException(HttpStatus.CONFLICT,
+                    "Cannot merge IPOs: dates or issue types indicate different issues");
+        }
+    }
+
+    private List<IpoDuplicateDto.Conflict> findConflicts(List<IpoListingEntity> rows) {
+        List<IpoDuplicateDto.Conflict> conflicts = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            for (int j = i + 1; j < rows.size(); j++) {
+                String survivorId = rows.get(i).getId();
+                String loserId = rows.get(j).getId();
+                addConflict(conflicts, IpoDuplicateDto.ConflictType.APPLICATION, survivorId, loserId,
+                        userApplicationRepo.findCollidingIdsForMerge(survivorId, loserId));
+                addConflict(conflicts, IpoDuplicateDto.ConflictType.GMP_HISTORY, survivorId, loserId,
+                        gmpHistoryRepo.findCollidingIdsForMerge(survivorId, loserId));
+                addConflict(conflicts, IpoDuplicateDto.ConflictType.SUBSCRIPTION_HISTORY, survivorId, loserId,
+                        subHistoryRepo.findCollidingIdsForMerge(survivorId, loserId));
+                addConflict(conflicts, IpoDuplicateDto.ConflictType.FINANCIAL, survivorId, loserId,
+                        financialRepo.findCollidingIdsForMerge(survivorId, loserId));
+            }
+        }
+        return conflicts;
+    }
+
+    private static void addConflict(List<IpoDuplicateDto.Conflict> conflicts,
+                                    IpoDuplicateDto.ConflictType type,
+                                    String survivorId, String loserId, List<String> loserIds) {
+        if (!loserIds.isEmpty()) {
+            conflicts.add(new IpoDuplicateDto.Conflict(type, survivorId, loserId, loserIds, loserIds.size()));
+        }
+    }
+
+    private void deleteConflictingLoserRows(IpoDuplicateDto.Conflict conflict) {
+        switch (conflict.type()) {
+            case APPLICATION -> userApplicationRepo.deleteAllById(conflict.loserRecordIds());
+            case GMP_HISTORY -> gmpHistoryRepo.deleteAllById(conflict.loserRecordIds());
+            case SUBSCRIPTION_HISTORY -> subHistoryRepo.deleteAllById(conflict.loserRecordIds());
+            case FINANCIAL -> financialRepo.deleteAllById(conflict.loserRecordIds());
+        }
     }
 
     /**
@@ -268,6 +326,17 @@ public class IpoDuplicateService {
         fill(survivor, loser, IpoListingEntity::getSector, IpoListingEntity::setSector);
         fill(survivor, loser, IpoListingEntity::getHeadquarters, IpoListingEntity::setHeadquarters);
         fill(survivor, loser, IpoListingEntity::getWebsite, IpoListingEntity::setWebsite);
+
+        // AI-generated guidance belongs to the IPO facts and source fingerprint; preserve
+        // it when the duplicate survivor is the row missing analysis.
+        fill(survivor, loser, IpoListingEntity::getAiAnalysis, IpoListingEntity::setAiAnalysis);
+        fill(survivor, loser, IpoListingEntity::getAiView, IpoListingEntity::setAiView);
+        fill(survivor, loser, IpoListingEntity::getAiConfidenceScore,
+                IpoListingEntity::setAiConfidenceScore);
+        fill(survivor, loser, IpoListingEntity::getAiUpdatedAt, IpoListingEntity::setAiUpdatedAt);
+        fill(survivor, loser, IpoListingEntity::getAiModel, IpoListingEntity::setAiModel);
+        fill(survivor, loser, IpoListingEntity::getAiSourceFingerprint,
+                IpoListingEntity::setAiSourceFingerprint);
 
         // Carried so the survivor inherits "the closing-soon push already went out for this
         // company" — the two rows were one IPO, so re-sending it would be a duplicate alert.

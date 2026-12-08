@@ -74,7 +74,7 @@ public class DbWorldDownloadPlugin extends Plugin {
 
     private static final String TAG               = "DbWorldDownload";
     private static final int    DEFAULT_CONCURRENT = 1;
-    private static final int    MAX_CONCURRENT     = 3;
+    private static final int    MAX_CONCURRENT     = 1;
 
     public  static final String PREFS              = "dbworld_downloads_prefs";
     public  static final String PREF_PENDING_ROUTE = "pending_route";
@@ -269,6 +269,8 @@ public class DbWorldDownloadPlugin extends Plugin {
         final String recordId = orEmpty(call.getString("recordId", ""));
         final String mimeArg  = orEmpty(call.getString("mimeType", ""));
         final String requestId = orEmpty(call.getString("requestId", ""));
+        final String source = orEmpty(call.getString("source", "cinema"));
+        final String jobId = orEmpty(call.getString("jobId", ""));
 
         if (url == null || url.isEmpty()) { call.reject("URL is required"); return; }
         final String fileName = (fileNameArg == null || fileNameArg.isEmpty()) ? "download" : fileNameArg;
@@ -328,6 +330,8 @@ public class DbWorldDownloadPlugin extends Plugin {
                 meta.put("recordId", recordId);
                 meta.put("mimeType", mime);
                 meta.put("requestId", requestId);
+                meta.put("source", source);
+                meta.put("jobId", jobId);
                 meta.put("dir", downloadDir.getAbsolutePath());
                 meta.put("path", new File(downloadDir, fileName).getAbsolutePath());
                 meta.put("status", startPaused ? "paused" : "pending");
@@ -427,6 +431,23 @@ public class DbWorldDownloadPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void downloadFileExists(PluginCall call) {
+        final String gid = call.getString("downloadId");
+        if (gid == null) { call.reject("downloadId required"); return; }
+        runIo(() -> {
+            JSONObject meta = store.get(gid);
+            boolean exists = meta != null && publishedFileExists(meta);
+            if (meta != null && "success".equals(meta.optString("status", "")) && !exists) {
+                store.remove(gid);
+                emitRemoved(gid);
+            }
+            JSObject result = new JSObject();
+            result.put("exists", exists);
+            call.resolve(result);
+        });
+    }
+
     // ─── queue actions ──────────────────────────────────────────────────────
 
     @PluginMethod
@@ -513,6 +534,7 @@ public class DbWorldDownloadPlugin extends Plugin {
     @PluginMethod
     public void deleteDownload(PluginCall call) {
         final String gid = call.getString("downloadId");
+        final boolean deleteFile = Boolean.TRUE.equals(call.getBoolean("deleteFile", true));
         if (gid == null) { call.reject("downloadId required"); return; }
         runIo(() -> {
             try {
@@ -520,7 +542,7 @@ public class DbWorldDownloadPlugin extends Plugin {
                 // Stop it if still live, then drop aria2's record.
                 try { daemon.rpc().forceRemove(gid); } catch (Exception ignored) {}
                 try { daemon.rpc().removeDownloadResult(gid); } catch (Exception ignored) {}
-                if (meta != null) {
+                if (deleteFile && meta != null) {
                     String localUri = meta.optString("localUri", "");
                     if (!localUri.isEmpty()) MediaStorePublisher.delete(getContext(), localUri);
                     String path = meta.optString("path", "");
@@ -613,7 +635,11 @@ public class DbWorldDownloadPlugin extends Plugin {
                     String gid    = meta.optString("gid", "");
                     String status = meta.optString("status", "");
                     // Drop completed entries whose published file no longer exists.
-                    if ("success".equals(status) && !publishedFileExists(meta)) continue;
+                    if ("success".equals(status) && !publishedFileExists(meta)) {
+                        store.remove(gid);
+                        DownloadNotifier.cancel(getContext(), gid);
+                        continue;
+                    }
                     list.put(toDto(meta, live.get(gid)));
                 }
                 JSObject r = new JSObject();
@@ -624,7 +650,10 @@ public class DbWorldDownloadPlugin extends Plugin {
                 android.util.Log.w(TAG, "listDownloads live query failed: " + e.getMessage());
                 JSArray list = new JSArray();
                 for (JSONObject meta : store.all()) {
-                    if ("success".equals(meta.optString("status", "")) && !publishedFileExists(meta)) continue;
+                    if ("success".equals(meta.optString("status", "")) && !publishedFileExists(meta)) {
+                        store.remove(meta.optString("gid", ""));
+                        continue;
+                    }
                     list.put(toDto(meta, null));
                 }
                 JSObject r = new JSObject();
@@ -737,7 +766,13 @@ public class DbWorldDownloadPlugin extends Plugin {
         // aria2 wrote straight into the public Download/DB-World folder — NO copy. Mark complete now
         // (file:// is playable via all-files-access), then index it into MediaStore and upgrade
         // localUri to the content:// URI so it shows in the Files app / other players.
-        store.patch(gid, map("status", "success", "localUri", "file://" + path, "bytesTotal", total));
+        long completedAt = System.currentTimeMillis();
+        store.patch(gid, map(
+                "status", "success",
+                "localUri", "file://" + path,
+                "bytesTotal", total,
+                "completedAt", completedAt,
+                "durationMs", Math.max(0, completedAt - meta.optLong("addedAt", completedAt))));
         try { daemon.rpc().removeDownloadResult(gid); } catch (Exception ignored) {}
 
         JSONObject fresh = store.get(gid);
@@ -745,7 +780,7 @@ public class DbWorldDownloadPlugin extends Plugin {
             emit("downloadComplete", fresh, null);
             emit("downloadStateChanged", fresh, null);
         }
-        DownloadNotifier.showComplete(getContext(), gid, meta.optString("title", fileName));
+        DownloadNotifier.showComplete(getContext(), gid, meta.optString("title", fileName), total);
 
         try {
             MediaScannerConnection.scanFile(getContext(), new String[]{ path }, new String[]{ mime },
@@ -844,7 +879,9 @@ public class DbWorldDownloadPlugin extends Plugin {
         }
         int progress = total > 0 ? (int) Math.min(100, completed * 100 / total)
                                  : ("success".equals(status) ? 100 : 0);
-        long eta = (speed > 0 && total > completed) ? (total - completed) / speed : -1;
+        // Same smoothed speed the notification uses, so the in-app ETA and the shade agree.
+        long etaSpeed = gid.isEmpty() ? speed : DownloadNotifier.peekSpeed(gid, speed);
+        long eta = (etaSpeed > 0 && total > completed) ? (total - completed) / etaSpeed : -1;
         String localUri = meta.optString("localUri", "");
         boolean done = "success".equals(status);
         int connections = live != null ? live.optInt("connections", 0) : 0;
@@ -866,7 +903,19 @@ public class DbWorldDownloadPlugin extends Plugin {
         o.put("mediaFileId",      meta.optString("mediaFileId", ""));
         o.put("recordId",         meta.optString("recordId", ""));
         o.put("requestId",        meta.optString("requestId", ""));
+        o.put("source",           meta.optString("source", "cinema"));
+        o.put("jobId",            meta.optString("jobId", ""));
+        if ("failed".equals(status)) {
+            String code = live != null ? live.optString("errorCode", "") : "";
+            o.put("errorMessage", "3".equals(code) ? "The file is unavailable. Prepare it again."
+                : "9".equals(code) ? "There is not enough device storage. Free some space and retry."
+                : "24".equals(code) ? "The server refused access. Prepare a fresh download link."
+                : "The device transfer failed (code " + code + "). Check connectivity and retry.");
+        }
         o.put("connections",      connections);
+        o.put("addedAt",          meta.optLong("addedAt", 0));
+        o.put("completedAt",      meta.optLong("completedAt", 0));
+        o.put("durationMs",       meta.optLong("durationMs", 0));
         o.put("canPlay",          done && !localUri.isEmpty());
         return o;
     }

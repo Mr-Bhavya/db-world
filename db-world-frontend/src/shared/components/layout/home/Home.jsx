@@ -15,7 +15,6 @@ import { pageContent, pageMeta } from '@shared/content/siteContent';
 import NotificationsPrompt from '@shared/push/NotificationsPrompt';
 
 import { APPS } from './homeData';
-import WhatsNewDialog from '@features/whatsNew/WhatsNewDialog';
 import { getRecent, saveRecent } from './homeStorage';
 
 import DashboardGrid from './dashboard/DashboardGrid';
@@ -71,7 +70,9 @@ const Home = () => {
   const [recent, setRecent] = useState([]);
   const [editing, setEditing] = useState(false);
 
-  const { data: summary, isLoading } = useHomeSummary();
+  // `isPending`, not `isLoading`: the query waits for auth to settle, and a waiting query is not
+  // "loading" — the tiles would flash their empty fallbacks instead of skeletons.
+  const { data: summary, isPending: isLoading } = useHomeSummary();
 
   useEffect(() => {
     setRecent(getRecent());
@@ -150,9 +151,6 @@ const Home = () => {
         overflowX: 'hidden',
       }}
     >
-      {/* First run only, and only on the hub: this is the landing route, and a modal
-          that could appear over the video player would be worse than not showing it. */}
-      <WhatsNewDialog />
       <Box
         component="main"
         sx={{

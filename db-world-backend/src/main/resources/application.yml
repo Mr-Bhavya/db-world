@@ -36,13 +36,29 @@ spring:
       leak-detection-threshold: 60000
 
   # =========================================================
+  # Flyway: versioned schema migrations (db/migration/V<n>__<what>.sql)
+  # =========================================================
+  # The production database predates Flyway and Hibernate (ddl-auto=update) built it, so the
+  # first start BASELINES it as version 1 and applies V2 and later. Flyway runs before Hibernate,
+  # so every migration must be safe on a database that does not have the table yet (a fresh
+  # install: Hibernate creates it afterwards) and on one that already has the change. Look at V2.
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: "1"
+    validate-on-migrate: true
+    # A file named V3_x.sql (one underscore) is silently ignored by default; fail the start instead.
+    validate-migration-naming: true
+
+  # =========================================================
   # JPA
   # =========================================================
   jpa:
     show-sql: false
     open-in-view: false
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     properties:
       hibernate.jdbc.batch_size: 25
       hibernate.order_inserts: true
@@ -188,8 +204,8 @@ weather:
 
 # =========================================================
 # logo.dev — brand/site search proxy (SECRET key, server-side only).
-# Leave LOGODEV_SECRET_KEY unset to disable online site suggestions;
-# the vault still works, just without public search results.
+# Leave LOGODEV_SECRET_KEY unset to disable the broader online catalogue;
+# common Vault suggestions still work from the bundled offline index.
 # =========================================================
 logodev:
   secret-key: ${LOGODEV_SECRET_KEY:}
@@ -266,6 +282,10 @@ app:
 # db-world feature configs
 # =========================================================
 dbworld:
+  cinema:
+    editorial-ai:
+      # Runtime settings live in app_config and can be changed under Admin → Settings → Cinema.
+
   # ── Account deletion housekeeping ─────────────────────────────────────────
   # Both run daily, offset so they never overlap.
   account:

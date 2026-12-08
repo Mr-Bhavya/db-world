@@ -63,6 +63,8 @@ const scaleFor = (w) => (w >= 3000 ? 1.9 : w >= 2200 ? 1.55 : w >= 1600 ? 1.28 :
 // Remembered selections (global, per device).
 const PREF_AUDIO = 'dbworld:player:audioLang';
 const PREF_SUB   = 'dbworld:player:subLang';
+const PREF_BRIGHTNESS = 'dbworld:player:brightness';
+const PREF_VOLUME = 'dbworld:player:volume';
 const DEFAULT_AUDIO = 'Hindi';
 const DEFAULT_SUB   = 'off';
 const lsGet = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -189,11 +191,17 @@ function enrichTextTracks(nativeTracks, meta) {
 }
 
 /** The audio menu's rows, built from a file's own MediaInfo (the web seed). */
-const webAudioTracks = (meta) => (meta || []).map((a, i) => ({
+export const webAudioTracks = (meta) => (meta || []).map((a, i) => ({
   id: i, language: a.language, title: a.title,
   channels: a.channels, channelLayout: a.channelLayout,
   format: a.format, formatCommercial: a.formatCommercial, codecId: a.codecId,
   bitRate: a.bitRate, sampleRate: a.sampleRate, samplingRate: a.samplingRate,
+  unavailableOnWeb: true,
+}));
+export const webTextTracks = (meta) => (meta || []).map((t, i) => ({
+  id: i, language: t.language, title: t.title, format: t.format || t.codecId,
+  codecId: t.codecId || t.codecID, forced: t.forced, defaultFlag: t.defaultFlag,
+  unavailableOnWeb: true,
 }));
 
 const subFormat = (t) => {
@@ -269,9 +277,12 @@ const PLAYER_CSS = `
 .dbw-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.28); border-radius: 4px; }
 .dbw-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.45); }
 .dbw-epfocus:focus-visible { outline: 2px solid #14b8a6; outline-offset: -2px; }
-.dbw-ep { background: transparent; transition: background 0.12s ease; }
-.dbw-ep:hover { background: rgba(255,255,255,0.08); }
+.dbw-ep { background: transparent; transition: background 0.16s ease, box-shadow 0.16s ease; }
+.dbw-ep:hover { background: rgba(255,255,255,0.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); }
+.dbw-ep img { transition: transform 0.22s ease, filter 0.22s ease; }
+.dbw-ep:hover img { transform: scale(1.035); filter: brightness(1.08); }
 .dbw-ep.cur { background: rgba(13,148,136,0.14); }
+.dbw-ep.cur:hover { background: rgba(13,148,136,0.22); }
 /* Menu rows (audio / subtitles / quality / decoder) — pointer hover highlight + press feedback.
    Background lives here (NOT inline) so the :hover rule isn't overridden by an inline style. */
 .dbw-row { background: transparent; transition: background 0.12s ease; }
@@ -289,7 +300,7 @@ const PLAYER_CSS = `
 /* TV / keyboard focus ring on every player control (D-pad + Tab friendly). */
 .dbw-player :focus-visible { outline: 3px solid #14b8a6; outline-offset: 2px; border-radius: 8px; }
 .dbw-tip::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.92); color: #fff; font-size: 12px; white-space: nowrap; padding: 4px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity 0.12s ease; z-index: 50; }
-.dbw-tip:hover::after { opacity: 1; }`;
+.dbw-tip:hover::after, .dbw-tip:focus-visible::after { opacity: 1; }`;
 
 const fmt = (ms) => {
   if (!ms || ms < 0) return '0:00';
@@ -365,7 +376,7 @@ export default function DbWorldVideoPlayer({
   // Watch-progress save (resume) + fire-and-forget STREAM_* telemetry both read a single
   // progress ref that the adapter 'time' handler below keeps current. Extracted into a hook
   // to keep this component focused on UI/transport.
-  const { progressRef, report, emitStreamEvent, streamStartedRef, streamStoppedRef } =
+  const { progressRef, report, emitStreamEvent, emitPlaybackError, streamStartedRef, streamStoppedRef } =
     usePlayerReporting({ isNative, requestId, mediaFileId, recordId, onProgress });
   // Heartbeat bookkeeping. `force` is raised by anything that means "the position just
   // changed for a reason, don't wait for the cadence" — a seek, mainly.
@@ -450,7 +461,7 @@ export default function DbWorldVideoPlayer({
   const [locked, setLocked]       = useState(false);
   const [landscape, setLandscape] = useState(isNative); // default landscape on the app
   const [volume, setVolume]       = useState(1);
-  const [brightness, setBrightness] = useState(0.5);
+  const [brightness, setBrightness] = useState(() => Number(lsGet(PREF_BRIGHTNESS, isNative ? 0.5 : 1)));
   const [zoom, setZoom]           = useState(1);
   const [errorMsg, setErrorMsg]   = useState(null);
   const [infoMsg, setInfoMsg]     = useState(null);
@@ -581,6 +592,13 @@ export default function DbWorldVideoPlayer({
       }),
       adapter.on('error', (d) => {
         setBuffering(false);
+        emitPlaybackError(d, {
+          codec: activeInfo?.video?.[0]?.format
+            || activeInfo?.video?.codecId
+            || activeInfo?.video?.format
+            || '',
+          device: `${navigator.platform || ''} ${navigator.userAgent || ''}`.trim().slice(0, 240),
+        });
         if (onErrorRef.current?.(d) === true) return;   // caller is retrying — no overlay
         setErrorMsg(d?.message || 'This video could not be played.');
       }),
@@ -588,10 +606,25 @@ export default function DbWorldVideoPlayer({
       adapter.on('tracks', d => {
         // `audio` (the file-metadata prop) enriches native tracks so the menu shows clean
         // labels instead of ExoPlayer's raw channel-position dump.
-        const audioTr = enrichAudioTracks(d.audio || [], trackMetaRef.current.audio);
-        const text = enrichTextTracks(d.text || [], trackMetaRef.current.subtitle);
+        const runtimeAudio = Array.isArray(d.audio) ? d.audio : [];
+        const runtimeText = Array.isArray(d.text) ? d.text : [];
+        // Most desktop browsers do not expose audioTracks. A loadedmetadata event
+        // arrives with an empty browser track list, which used to overwrite the
+        // MediaInfo rows already seeded below. Preserve file metadata as a read-only
+        // browser fallback; native ExoPlayer tracks remain switchable as before.
+        const audioTr = runtimeAudio.length
+          ? enrichAudioTracks(runtimeAudio, trackMetaRef.current.audio)
+          : (!isNative ? webAudioTracks(trackMetaRef.current.audio) : []);
+        const text = runtimeText.length
+          ? enrichTextTracks(runtimeText, trackMetaRef.current.subtitle)
+          : (!isNative ? webTextTracks(trackMetaRef.current.subtitle) : []);
         setAudioTracks(audioTr); setTextTracks(text);
-        setCurAudio(d.selectedAudio); setCurText(d.selectedText);
+        setCurAudio((current) => d.selectedAudio >= 0
+          ? d.selectedAudio
+          : (current >= 0 ? current : (audioTr.length ? 0 : -1)));
+        setCurText((current) => d.selectedText >= 0
+          ? d.selectedText
+          : (current >= -1 ? current : -1));
         if (!appliedRef.current && (audioTr.length || text.length)) {
           appliedRef.current = true;
           applyPreferredTracks(audioTr, text);
@@ -613,14 +646,17 @@ export default function DbWorldVideoPlayer({
     ];
     // Initialise the bar from the current device media volume.
     adapter.getVolume?.().then((r) => {
-      if (typeof r?.value === 'number') setVolume(r.value);
+      const preferred = Number(lsGet(PREF_VOLUME, -1));
+      const next = preferred >= 0 && preferred <= 1 ? preferred : r?.value;
+      if (typeof next === 'number') {
+        setVolume(next);
+        adapter.setVolume?.(next);
+      }
     }).catch(() => {});
     adapter.setDecoderMode?.('auto'); // always auto — the player already falls back HW→SW on a decode error
 
-    // Web: the adapter never emits a 'tracks' event, so seed the audio menu from
-    // the file metadata and reflect which track is active up front (preferred
-    // language if present, else the first). Native (ExoPlayer) emits 'tracks' and
-    // applies prefs via applyPreferredTracks instead.
+    // Web initially seeds the menu from file metadata. Browsers that later emit an
+    // empty loadedmetadata track list must not erase these diagnostic rows.
     if (!isNative && trackMetaRef.current.audio.length) {
       const meta = trackMetaRef.current.audio;
       setAudioTracks(webAudioTracks(meta));
@@ -632,6 +668,7 @@ export default function DbWorldVideoPlayer({
       // (browsers that expose HTMLMediaElement.audioTracks honour this).
       setTimeout(() => adapter.selectAudioTrack?.(idx), 0);
     }
+    if (!isNative) setTextTracks(webTextTracks(trackMetaRef.current.subtitle));
     adapter.load(src, startMs);
 
     if (isNative) adapter.setOrientation('landscape'); // default to full-screen landscape
@@ -768,8 +805,11 @@ export default function DbWorldVideoPlayer({
 
   const toggleMute = useCallback(() => {
     const a = adapterRef.current; if (!a) return;
-    if (volume > 0) { muteRef.current = volume; a.setVolume(0); setVolume(0); }
-    else            { const v = muteRef.current || 1; a.setVolume(v); setVolume(v); }
+    if (volume > 0) {
+      muteRef.current = volume; a.setVolume(0); setVolume(0); lsSet(PREF_VOLUME, 0);
+    } else {
+      const v = muteRef.current || 1; a.setVolume(v); setVolume(v); lsSet(PREF_VOLUME, v);
+    }
     showControls();
   }, [volume, showControls]);
 
@@ -780,6 +820,7 @@ export default function DbWorldVideoPlayer({
     const v = Math.max(0, Math.min(1, val));
     adapterRef.current?.setVolume(v);
     setVolume(v);
+    lsSet(PREF_VOLUME, v);
     if (v > 0) muteRef.current = v;
   }, []);
   const onWheelVolume = useCallback((e) => {
@@ -913,19 +954,26 @@ export default function DbWorldVideoPlayer({
   }, [isNative, hasHover, lockLandscape]);
 
   // ── track / speed / quality selection ───────────────────────────────────────
-  const chooseAudio = (t) => { adapterRef.current?.selectAudioTrack(t.id); setCurAudio(t.id); lsSet(PREF_AUDIO, t.language); };
+  const chooseAudio = (t) => {
+    if (!t || t.unavailableOnWeb) return;
+    adapterRef.current?.selectAudioTrack(t.id);
+    setCurAudio(t.id);
+    lsSet(PREF_AUDIO, t.language);
+  };
   const chooseSub   = (t) => {
     if (!t) { adapterRef.current?.selectTextTrack(-1); setCurText(-1); lsSet(PREF_SUB, DEFAULT_SUB); }
-    else    { adapterRef.current?.selectTextTrack(t.id); setCurText(t.id); lsSet(PREF_SUB, t.language); }
+    else if (!t.unavailableOnWeb) {
+      adapterRef.current?.selectTextTrack(t.id); setCurText(t.id); lsSet(PREF_SUB, t.language);
+    }
   };
   const chooseSpeed = (i) => { setRateIdx(i); adapterRef.current?.setRate(SPEEDS[i]); };
 
   /**
    * Re-seed the audio menu when the quality changes.
    *
-   * On web the adapter emits no 'tracks' event, so the menu is seeded from MediaInfo
-   * once per source — and a quality switch reloads the video WITHOUT changing the
-   * source. The rows therefore went on describing the master the player opened with,
+   * On web, MediaInfo is the authoritative readable fallback because HTMLMediaElement
+   * audioTracks is unsupported in most browsers. A quality switch reloads the video
+   * WITHOUT changing the source, so the rows otherwise describe the master opened with,
    * down to its bitrate and sample rate. Guarded so the source's own seed isn't
    * immediately redone.
    */
@@ -1098,8 +1146,8 @@ export default function DbWorldVideoPlayer({
         switch (e.key) {
           case 'ArrowUp':    e.preventDefault(); bumpVolume(0.05);  return;
           case 'ArrowDown':  e.preventDefault(); bumpVolume(-0.05); return;
-          case 'ArrowRight': seekBy(10000, false);  return;
-          case 'ArrowLeft':  seekBy(-10000, false); return;
+          case 'ArrowRight': e.preventDefault(); seekBy(10000, false);  return;
+          case 'ArrowLeft':  e.preventDefault(); seekBy(-10000, false); return;
           default: break;
         }
       }
@@ -1113,6 +1161,7 @@ export default function DbWorldVideoPlayer({
       }
       switch (e.key) {
         case ' ': case 'k': e.preventDefault(); togglePlay(); break;
+        case 'm': case 'M': e.preventDefault(); toggleMute(); break;
         case 'f': case 'F': if (!isNative) toggleFullscreen(); break;
         case 'Escape':
           // Back closes any open panel first, else closes the player.
@@ -1124,7 +1173,7 @@ export default function DbWorldVideoPlayer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [controls, qualityOpen, episodesOpen, speedOpen, audioSubsOpen, infoOpen, togglePlay, seekBy, showControls, toggleFullscreen, isNative, bumpVolume]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [controls, qualityOpen, episodesOpen, speedOpen, audioSubsOpen, infoOpen, togglePlay, toggleMute, seekBy, showControls, toggleFullscreen, isNative, bumpVolume]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── seek bar drag + hover preview ───────────────────────────────────────────
   // Builds the { leftPx, time } preview from a 0..1 fraction along the bar,
@@ -1138,7 +1187,10 @@ export default function DbWorldVideoPlayer({
     setPreview({ leftPx: Math.max(PREVIEW_HALF, Math.min(w - PREVIEW_HALF, f * w)), time: f * duration });
   }, [duration]);
 
-  const onBarHover = (e) => { if (scrub == null) previewAt((e.clientX - barRef.current.getBoundingClientRect().left) / barRef.current.clientWidth); };
+  const onBarHover = (e) => {
+    if (scrub != null || !barRef.current || (e.pointerType && e.pointerType !== 'mouse')) return;
+    previewAt((e.clientX - barRef.current.getBoundingClientRect().left) / barRef.current.clientWidth);
+  };
   const onBarLeave = () => { if (scrub == null) setPreview(null); };
 
   const onScrubChange = (e) => {
@@ -1189,10 +1241,12 @@ export default function DbWorldVideoPlayer({
     const frac = dy / (window.innerHeight * 0.6);   // full swipe ≈ 60% of height
     if (g.side === 'right') {
       const val = Math.max(0, Math.min(1, g.startVol + frac));
-      setVolume(val); adapterRef.current?.setVolume(val); setHud({ kind: 'volume', value: val });
+      setVolume(val); adapterRef.current?.setVolume(val); lsSet(PREF_VOLUME, val);
+      setHud({ kind: 'volume', value: val });
     } else {
       const val = Math.max(0.05, Math.min(1, g.startBright + frac));
-      setBrightness(val); adapterRef.current?.setBrightness(val); setHud({ kind: 'brightness', value: val });
+      setBrightness(val); adapterRef.current?.setBrightness(val); lsSet(PREF_BRIGHTNESS, val);
+      setHud({ kind: 'brightness', value: val });
     }
   };
   const onTouchEnd = () => {
@@ -1387,6 +1441,9 @@ export default function DbWorldVideoPlayer({
           display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10,
           background: 'rgba(0,0,0,0.6)', borderRadius: 22, padding: '16px 12px', pointerEvents: 'none' }}>
           {hud.kind === 'volume' ? <VolumeUpIcon /> : <BrightnessHighIcon />}
+          <span style={{ fontSize: 12, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+            {Math.round(hud.value * 100)}%
+          </span>
           <div style={{ width: 6, height: 130, background: 'rgba(255,255,255,0.3)', borderRadius: 3,
             display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', overflow: 'hidden' }}>
             <div style={{ width: '100%', height: `${Math.round(hud.value * 100)}%`, background: '#fff', borderRadius: 3 }} />
@@ -1461,10 +1518,19 @@ export default function DbWorldVideoPlayer({
             {!live && !anyMenuOpen && (<>
             {/* full-width progress bar — wrapper carries hover→time math + the preview bubble.
                 Fill is a 3-stop gradient: teal (played) → light (buffered) → dark (unloaded). */}
-            <div ref={barRef} style={{ position: 'relative', height: 16 }} onMouseMove={onBarHover} onMouseLeave={onBarLeave}>
+            <div ref={barRef}
+              style={{ position: 'relative', height: 24, cursor: 'ew-resize', touchAction: 'none' }}
+              onPointerMove={onBarHover} onPointerLeave={onBarLeave}>
               {preview && (
-                <ScrubPreview leftPx={preview.leftPx} time={preview.time} fmt={fmt}
+                <ScrubPreview leftPx={preview.leftPx} time={preview.time} duration={duration} fmt={fmt}
                   thumb={storyboardTile(storyboard, preview.time)} />
+              )}
+              {preview && (
+                <div style={{
+                  position: 'absolute', left: preview.leftPx, top: 3, bottom: 3,
+                  width: 2, transform: 'translateX(-1px)', background: 'rgba(255,255,255,0.8)',
+                  pointerEvents: 'none', zIndex: 5,
+                }} />
               )}
               {/* One 5px strip (track → loaded segments → played fill), centered in the row,
                   so every layer shares the same 0–100% coordinate system and stays aligned.
@@ -1521,7 +1587,9 @@ export default function DbWorldVideoPlayer({
                   )}
                   <span ref={audioBtnRef} style={{ display: 'inline-flex' }}
                     onMouseEnter={() => hoverOpen(() => openAudioSubs(audioBtnRef))} onMouseLeave={hoverLeaveBtn}>
-                    <CtrlBtn icon={<AudiotrackIcon />} tip="Audio & subtitles" active={audioSubsOpen}
+                    <CtrlBtn icon={<AudiotrackIcon />}
+                      label={`Tracks ${audioTracks.length + textTracks.length}`}
+                      tip={textTracks.length ? `${textTracks.length} embedded subtitle track(s)` : 'Audio & subtitles'} active={audioSubsOpen}
                       ariaLabel="Audio and subtitles" onClick={() => openAudioSubs(audioBtnRef)} />
                   </span>
                   {!live && episodes.length > 1 && (
@@ -1573,7 +1641,7 @@ export default function DbWorldVideoPlayer({
                 </span>
                 )}
                 <span ref={audioBtnRef} style={{ display: 'inline-flex' }}>
-                  <CtrlBtn icon={<AudiotrackIcon />} label="Audio & Subtitles" active={audioSubsOpen}
+                  <CtrlBtn icon={<AudiotrackIcon />} label={`Audio / CC ${audioTracks.length + textTracks.length}`} active={audioSubsOpen}
                     ariaLabel="Audio and subtitles" onClick={() => openAudioSubs(audioBtnRef)} />
                 </span>
                 {!live && episodes.length > 1 && (
@@ -1607,32 +1675,49 @@ export default function DbWorldVideoPlayer({
       {/* Locked: just an unlock affordance */}
       {locked && controls && (
         <div style={{ position: 'absolute', top: 14, left: 14 }}>
-          <IconBtn onClick={toggleLock}><LockIcon /></IconBtn>
+          <IconBtn onClick={toggleLock} ariaLabel="Unlock controls"><LockIcon /></IconBtn>
         </div>
       )}
 
       {/* Next-episode card — autoplay countdown at the very end, or a manual
           "Up next" prompt during the last 60s (credits) of the episode. */}
       {((countdown != null && nextEpisode) || showUpNext) && (
-        <div style={{ position: 'absolute', bottom: 110, right: 20, zIndex: 25, width: 320, maxWidth: '82%',
-          background: 'rgba(0,0,0,0.9)', borderRadius: 12, padding: 16, border: '1px solid rgba(255,255,255,0.1)' }}>
-          <div style={{ fontSize: 12, color: '#bbb', marginBottom: 4 }}>
-            {countdown != null ? `Next episode in ${countdown}s` : 'Up next'}
+        <div style={{
+          position: 'absolute', bottom: 110, right: 20, zIndex: 25, width: 360, maxWidth: '82%',
+          background: 'linear-gradient(145deg, rgba(18,20,23,0.97), rgba(6,8,10,0.96))',
+          borderRadius: 18, padding: 18, border: '1px solid rgba(255,255,255,0.11)',
+          boxShadow: '0 18px 60px rgba(0,0,0,0.52)', backdropFilter: 'blur(18px)',
+          WebkitBackdropFilter: 'blur(18px)',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+            <div>
+              <div style={{ fontSize: 10, color: TEAL, fontWeight: 800, letterSpacing: '.12em' }}>UP NEXT</div>
+              <div style={{ fontSize: 12, color: '#aab0b7', marginTop: 3 }}>
+                {countdown != null ? `Starting in ${countdown}s` : 'Your next episode is ready'}
+              </div>
+            </div>
+            <button onClick={countdown != null ? cancelAutoplay : () => setUpNextDismissed(true)}
+              aria-label="Dismiss next episode"
+              style={{ width: 34, height: 34, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.08)',
+                background: 'rgba(255,255,255,0.06)', color: '#cfd3d7', cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
+              <CloseIcon sx={{ fontSize: 17 }} />
+            </button>
           </div>
-          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 12,
+          <div style={{ fontWeight: 700, fontSize: 16, margin: '14px 0 12px', lineHeight: 1.35,
             overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
             {epTitle(nextEpisode)}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          {countdown != null && (
+            <div style={{ height: 3, borderRadius: 99, background: 'rgba(255,255,255,0.13)', overflow: 'hidden', marginBottom: 14 }}>
+              <div style={{ height: '100%', width: `${Math.max(0, Math.min(100, countdown * 10))}%`,
+                background: TEAL, borderRadius: 99, transition: 'width 0.35s linear' }} />
+            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button onClick={goNext}
-              style={{ flex: 1, padding: 10, background: TEAL, color: '#fff', border: 'none', borderRadius: 8,
-                fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              style={{ padding: '10px 16px', background: TEAL, color: '#06211c', border: 'none', borderRadius: 11,
+                fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               <SkipNextIcon sx={{ fontSize: 18 }} /> {countdown != null ? 'Play now' : 'Play next'}
-            </button>
-            <button onClick={countdown != null ? cancelAutoplay : () => setUpNextDismissed(true)}
-              style={{ padding: '10px 16px', background: 'rgba(255,255,255,0.15)', color: '#fff', border: 'none',
-                borderRadius: 8, fontWeight: 700, cursor: 'pointer' }}>
-              {countdown != null ? 'Cancel' : 'Dismiss'}
             </button>
           </div>
         </div>
@@ -1651,12 +1736,14 @@ export default function DbWorldVideoPlayer({
 
       {/* Speed — Netflix-style slider. */}
       <Sheet open={speedOpen} hasHover={hasHover} pos={speedPos} title="Playback speed" onClose={() => setSpeedOpen(false)}
-        desktopPad={0} panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}>
-        <SpeedSlider rateIdx={rateIdx} showLabel={hasHover} onPick={chooseSpeed} />
+        desktopHeader desktopPad={0} panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}>
+        <SpeedSlider rateIdx={rateIdx} showLabel={!hasHover} onPick={chooseSpeed} />
       </Sheet>
 
       {/* Audio & Subtitles — two columns. */}
       <Sheet open={audioSubsOpen} hasHover={hasHover} pos={audioSubsPos} title="Audio & Subtitles" onClose={() => setAudioSubsOpen(false)}
+        desktopPad="8px 0 12px"
+        desktopHeader
         panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}>
         <AudioSubsColumns audioTracks={audioTracks} textTracks={textTracks}
           curAudio={curAudio} curText={curText}
@@ -1665,6 +1752,7 @@ export default function DbWorldVideoPlayer({
 
       {/* Quality — resolution picker (decoder removed — HW→SW fallback is automatic). */}
       <Sheet open={qualityOpen} hasHover={hasHover} pos={qualityPos} title="Quality" onClose={() => setQualityOpen(false)}
+        desktopHeader
         panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}>
         {/* byUser=true latches the lock, so no automatic downgrade can later
             override what the viewer picked here. */}
@@ -1683,7 +1771,7 @@ export default function DbWorldVideoPlayer({
 
       {/* Media info — read-only details of the current video/audio/subtitle tracks. */}
       <Sheet open={infoOpen} hasHover={hasHover} pos={infoPos}
-        title={live ? 'Channel info' : 'Media info'} onClose={() => setInfoOpen(false)}
+        title={live ? 'Channel info' : 'Media info'} desktopHeader onClose={() => setInfoOpen(false)}
         panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}>
         {live ? (
           <LiveInfoContent title={title} info={liveInfo} />
@@ -1700,19 +1788,26 @@ export default function DbWorldVideoPlayer({
 }
 
 // ── settings-sheet helpers ──────────────────────────────────────────────────
-function SheetRow({ label, detail, selected, onClick }) {
+function SheetRow({ label, detail, selected, disabled = false, onClick }) {
   const scale = useContext(ScaleCtx);
   return (
-    <button onClick={onClick} className="dbw-row"
+    <button onClick={disabled ? undefined : onClick} disabled={disabled} className="dbw-row"
       style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 10,
-        minHeight: Math.round(44 * scale),
-        padding: `${Math.round(10 * scale)}px 16px`, border: 'none', cursor: 'pointer',
-        color: selected ? TEAL : '#fff', fontWeight: selected ? 700 : 500, fontSize: Math.round(14 * scale), textAlign: 'left' }}>
-      <span style={{ minWidth: 0 }}>
-        <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+        minHeight: Math.round(44 * scale), opacity: disabled ? 0.52 : 1,
+        padding: `${Math.round(10 * scale)}px 16px`, border: 'none',
+        cursor: disabled ? 'default' : 'pointer',
+        color: selected ? TEAL : '#fff', fontWeight: selected ? 700 : 500, fontSize: Math.round(14 * scale), textAlign: 'left',
+        boxShadow: selected ? `inset 3px 0 0 ${TEAL}` : 'none',
+        background: selected ? 'rgba(20,184,166,0.06)' : undefined }}>
+      <span style={{ minWidth: 0, flex: 1, paddingLeft: selected ? 4 : 0 }}>
+        <span style={{
+          display: 'block', overflowWrap: 'anywhere', wordBreak: 'break-word',
+          whiteSpace: 'normal', lineHeight: 1.35,
+        }}>{label}</span>
         {detail && (
           <span style={{ display: 'block', color: '#9aa0a6', fontWeight: 500, fontSize: Math.round(11.5 * scale),
-            marginTop: Math.round(2 * scale), whiteSpace: 'nowrap' }}>{detail}</span>
+            marginTop: Math.round(4 * scale), whiteSpace: 'normal', lineHeight: 1.5,
+            overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{detail}</span>
         )}
       </span>
       {selected && <CheckIcon sx={{ fontSize: Math.round(16 * scale), flexShrink: 0 }} />}
@@ -1746,16 +1841,27 @@ function storyboardTile(sb, timeMs) {
 // Hover/scrub preview bubble above the progress bar: an optional thumbnail frame
 // (Part B — storyboard) stacked over the timestamp. Centered on leftPx; the
 // caller has already clamped leftPx so it never overflows the player edges.
-function ScrubPreview({ leftPx, time, fmt, thumb }) {
+function ScrubPreview({ leftPx, time, duration, fmt, thumb }) {
   return (
     <div style={{ position: 'absolute', bottom: '100%', left: leftPx, transform: 'translateX(-50%)',
       marginBottom: 12, pointerEvents: 'none', zIndex: 20,
       display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-      {thumb}
-      <span style={{ background: 'rgba(0,0,0,0.85)', padding: '3px 9px', borderRadius: 6, fontSize: 12,
+      {thumb || (
+        <span style={{
+          width: 136, height: 58, borderRadius: 7, border: '1px solid rgba(255,255,255,0.16)',
+          background: 'linear-gradient(145deg, rgba(31,41,55,0.96), rgba(3,7,18,0.98))',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+          gap: 3, color: '#f8fafc', boxShadow: '0 8px 24px rgba(0,0,0,0.48)',
+        }}>
+          <span style={{ fontSize: 10, color: '#9ca3af', fontWeight: 700, letterSpacing: '.08em' }}>SEEK TO</span>
+          <span style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{fmt(time)}</span>
+        </span>
+      )}
+      <span style={{ background: 'rgba(0,0,0,0.88)', padding: '4px 9px', borderRadius: 6, fontSize: 12,
         fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
         boxShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>
-        {fmt(time)}
+        {fmt(time)} / {fmt(duration)}
+        {duration > time && <span style={{ color: '#94a3b8', marginLeft: 6 }}>-{fmt(duration - time)}</span>}
       </span>
     </div>
   );
@@ -1833,7 +1939,7 @@ function VolumeControl({ volume, hasHover, label, labelLeft, onToggleMute, onSet
   const scale = useContext(ScaleCtx);
   const [open, setOpen] = useState(false);
   const muted = volume === 0;
-  const w = Math.round(90 * scale);
+  const w = Math.round(88 * scale);
   const onBtn = (e) => {
     e.stopPropagation();
     if (hasHover) onToggleMute();
@@ -1845,7 +1951,7 @@ function VolumeControl({ volume, hasHover, label, labelLeft, onToggleMute, onSet
   </span>;
   return (
     <div
-      style={{ display: 'inline-flex', alignItems: 'center' }}
+      style={{ display: 'inline-flex', alignItems: 'center', minWidth: Math.round(44 * scale) }}
       onMouseEnter={hasHover ? () => setOpen(true) : undefined}
       onMouseLeave={hasHover ? () => setOpen(false) : undefined}
     >
@@ -1861,12 +1967,26 @@ function VolumeControl({ volume, hasHover, label, labelLeft, onToggleMute, onSet
         }}>
         {labelLeft ? <>{text}{icon}</> : <>{icon}{text}</>}
       </motion.button>
-      <div style={{ width: open ? w : 0, overflow: 'hidden', transition: 'width 0.2s ease',
-        display: 'flex', alignItems: 'center' }}>
+      <div style={{
+        width: open ? w : 0,
+        opacity: open ? 1 : 0,
+        overflow: 'hidden',
+        transition: 'width 0.18s ease, opacity 0.12s ease',
+        display: 'flex', alignItems: 'center', gap: Math.round(6 * scale),
+      }}>
         <input className="dbw-range" type="range" min={0} max={1} step={0.02} value={volume} aria-label="Volume"
           onChange={(e) => onSetVol(Number(e.target.value))}
           onClick={(e) => e.stopPropagation()}
-          style={{ width: w, background: `linear-gradient(to right, #fff ${volume * 100}%, rgba(255,255,255,0.3) ${volume * 100}%)` }} />
+          style={{
+            width: Math.round(62 * scale),
+            background: `linear-gradient(to right, #fff ${volume * 100}%, rgba(255,255,255,0.3) ${volume * 100}%)`,
+          }} />
+        <span style={{
+          width: Math.round(26 * scale), color: muted ? '#94a3b8' : '#e5e7eb',
+          fontSize: Math.round(10.5 * scale), fontWeight: 700, fontVariantNumeric: 'tabular-nums',
+        }}>
+          {Math.round(volume * 100)}
+        </span>
       </div>
     </div>
   );
@@ -1987,7 +2107,8 @@ function useMountTransition(open, duration) {
 // dim backdrop. Enter/exit are CSS transitions gated by useMountTransition (guaranteed unmount).
 function Sheet({
   open, hasHover, pos, title, onClose,
-  mobileFull = false, desktopHeader = false, desktopPad = '8px 0', desktopMaxH = '60vh',
+  mobileFull = false, desktopHeader = false,
+  desktopPad = '8px 0', desktopMaxH = '60vh',
   panelHandlers = {}, children,
 }) {
   const scale = useContext(ScaleCtx);
@@ -1997,14 +2118,21 @@ function Sheet({
   if (hasHover) {
     if (!mounted || !pos) return null;
     const anim = reduce ? { opacity: shown ? 1 : 0 }
-      : { opacity: shown ? 1 : 0, transform: shown ? 'translateY(0) scale(1)' : 'translateY(8px) scale(0.97)' };
+      : {
+          opacity: shown ? 1 : 0,
+          transform: shown
+            ? 'translateY(0) scale(1)'
+            : 'translateY(8px) scale(0.97)',
+        };
     return (
       <div className="dbw-scroll" {...panelHandlers} onClick={(e) => e.stopPropagation()}
-        style={{ position: 'absolute', left: pos.left, width: pos.width,
+        style={{ position: 'absolute',
+          left: pos.left, width: pos.width,
           ...(pos.top != null ? { top: pos.top } : { bottom: pos.bottom }),
           transformOrigin: pos.top != null ? 'top center' : 'bottom center',
           transition: reduce ? 'opacity 0.12s ease' : 'opacity 0.16s ease, transform 0.16s ease', ...anim,
-          maxWidth: '92vw', maxHeight: desktopMaxH, overflowY: 'auto', padding: desktopPad, zIndex: 31, ...PANEL_LOOK }}>
+          maxWidth: 'min(92vw, 760px)', maxHeight: desktopMaxH, overflowX: 'hidden',
+          overflowY: 'auto', padding: desktopPad, zIndex: 31, ...PANEL_LOOK }}>
         {desktopHeader && title && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
             padding: `0 ${Math.round(18 * scale)}px 12px` }}>
@@ -2062,61 +2190,78 @@ function Sheet({
 // selects that speed. No progress fill — the highlighted knob marks the current speed.
 function SpeedSlider({ rateIdx, onPick, showLabel }) {
   const scale = useContext(ScaleCtx);
-  const n = SPEEDS.length;
-  const DOTBOX = Math.round(22 * scale);
-  const lineTop = Math.round(DOTBOX / 2 - 1.5);
   return (
-    <div style={{ padding: `${Math.round(showLabel ? 12 : 8 * scale)}px ${Math.round(16 * scale)}px ${Math.round(6 * scale)}px` }}>
+    <div style={{ padding: `${Math.round(showLabel ? 12 : 8 * scale)}px ${Math.round(16 * scale)}px ${Math.round(8 * scale)}px` }}>
       {showLabel && (
         <div style={{ fontSize: Math.round(15 * scale), fontWeight: 700, marginBottom: Math.round(14 * scale) }}>Playback Speed</div>
       )}
-      <div style={{ position: 'relative' }}>
-        {/* base track, spanning the first→last dot centres. pointerEvents:none so the whole
-            tick column (dot included) stays clickable — the line never eats the click. */}
-        <div style={{ position: 'absolute', left: `${50 / n}%`, right: `${50 / n}%`, top: lineTop, height: 3,
-          background: 'rgba(255,255,255,0.22)', borderRadius: 999, pointerEvents: 'none' }} />
-        <div style={{ display: 'flex' }}>
-          {SPEEDS.map((s, i) => {
-            const cur = i === rateIdx;
-            const dot = cur ? Math.round(16 * scale) : Math.round(11 * scale);
-            return (
-              <button key={s} onClick={() => onPick(i)} aria-label={`${s}x`}
-                className="dbw-speedtick"
-                style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center',
-                  background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}>
-                <span style={{ height: DOTBOX, display: 'grid', placeItems: 'center' }}>
-                  <span style={{ width: dot, height: dot, borderRadius: '50%',
-                    background: cur ? TEAL : 'rgba(255,255,255,0.55)',
-                    boxShadow: cur ? `0 0 0 ${Math.round(4 * scale)}px rgba(13,148,136,0.25)` : 'none',
-                    transition: 'width 0.12s ease, height 0.12s ease, background 0.12s ease' }} />
-                </span>
-                <span style={{ marginTop: Math.round(4 * scale), fontSize: Math.round(12 * scale), whiteSpace: 'nowrap',
-                  color: cur ? '#fff' : '#9aa0a6', fontWeight: cur ? 700 : 500 }}>
-                  {s === 1 ? '1x (Normal)' : `${s}x`}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+      <div style={{
+        display: 'flex', gap: 2, padding: 4, borderRadius: 14,
+        background: 'rgba(255,255,255,0.055)', border: '1px solid rgba(255,255,255,0.07)',
+      }}>
+        {SPEEDS.map((s, i) => {
+          const cur = i === rateIdx;
+          return (
+            <button key={s} onClick={() => onPick(i)} aria-label={`${s}x`}
+              className="dbw-speedtick"
+              style={{
+                flex: 1, minWidth: 0, border: 'none', borderRadius: 10, cursor: 'pointer',
+                padding: `${Math.round(9 * scale)}px ${Math.round(4 * scale)}px`,
+                background: cur ? 'rgba(20,184,166,0.16)' : 'transparent',
+                color: cur ? TEAL : '#c4c7cc', fontSize: Math.round(13 * scale),
+                fontWeight: cur ? 800 : 600, transition: 'background 0.15s ease, color 0.15s ease',
+                boxShadow: cur ? `inset 0 -2px 0 ${TEAL}` : 'none',
+              }}>
+              {s === 1 ? '1×' : `${s}×`}
+            </button>
+          );
+        })}
       </div>
+      <div style={{ marginTop: 8, color: '#777e87', fontSize: Math.round(11.5 * scale) }}>1× is normal playback speed</div>
     </div>
   );
 }
 
 function AudioSubsColumns({ audioTracks, textTracks, curAudio, curText, onAudio, onSub }) {
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth < 680;
   return (
-    <div style={{ display: 'flex', alignItems: 'stretch' }}>
+    <div style={{
+      display: 'grid',
+      gridTemplateColumns: isNarrow ? '1fr' : 'minmax(0, 1fr) 1px minmax(0, 1fr)',
+      alignItems: 'stretch',
+      minWidth: 0,
+      overflow: 'hidden',
+    }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <SheetSection>Audio</SheetSection>
         {audioTracks.length
-          ? audioTracks.map(t => <SheetRow key={t.id} selected={t.id === curAudio} label={audioLabel(t)} onClick={() => onAudio(t)} />)
+          ? audioTracks.map(t => (
+              <SheetRow
+                key={t.id}
+                selected={t.id === curAudio}
+                disabled={t.unavailableOnWeb}
+                label={audioLabel(t)}
+                detail={t.unavailableOnWeb ? 'Embedded track · browser selects default automatically' : undefined}
+                onClick={() => onAudio(t)}
+              />
+            ))
           : <SheetEmpty>No alternate audio</SheetEmpty>}
       </div>
-      <div style={{ width: 1, background: 'rgba(255,255,255,0.12)', flexShrink: 0 }} />
+      <div style={{ width: 1, background: 'rgba(255,255,255,0.12)', display: isNarrow ? 'none' : 'block' }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <SheetSection>Subtitles</SheetSection>
         <SheetRow selected={curText < 0} label="Off" onClick={() => onSub(null)} />
-        {textTracks.map(t => <SheetRow key={t.id} selected={t.id === curText} label={subtitleLabel(t)} onClick={() => onSub(t)} />)}
+        {textTracks.length === 0 && <SheetEmpty>No embedded subtitles found</SheetEmpty>}
+        {textTracks.map(t => (
+          <SheetRow
+            key={t.id}
+            selected={t.id === curText}
+            disabled={t.unavailableOnWeb}
+            label={subtitleLabel(t)}
+            detail={t.unavailableOnWeb ? 'Embedded track · unavailable in this browser' : undefined}
+            onClick={() => onSub(t)}
+          />
+        ))}
       </div>
     </div>
   );
@@ -2194,7 +2339,7 @@ function InfoCard({ name, playing, rows }) {
           padding: `${Math.round(8 * scale)}px ${Math.round(14 * scale)}px`,
           borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
           <span style={{ fontWeight: 700, fontSize: Math.round(14 * scale), color: playing ? TEAL : '#fff',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+            minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.35 }}>{name}</span>
           {playing && (
             <span style={{ flexShrink: 0, fontSize: Math.round(9.5 * scale), fontWeight: 800, letterSpacing: 0.6, color: TEAL,
               border: `1px solid ${TEAL}`, borderRadius: 999, padding: `${Math.round(2 * scale)}px ${Math.round(7 * scale)}px` }}>PLAYING</span>

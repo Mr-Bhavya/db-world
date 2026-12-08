@@ -119,6 +119,49 @@ public class Aria2RpcService {
         return responseMapper.mapToDownloadStatusList(result);
     }
 
+    /**
+     * Give an explicitly released job priority in aria2 and make room for it. The global
+     * limit is shared with other aria2 clients and remains in effect until changed again.
+     */
+    public synchronized void startParallelDownload(String gid) {
+        Aria2StatusParam status = tellStatus(gid);
+        if (status == null || status.getStatus() == null) {
+            throw new DbWorldException("Cannot determine aria2 status for GID " + gid);
+        }
+        if ("active".equals(status.getStatus()) || "complete".equals(status.getStatus())) return;
+        if (!"waiting".equals(status.getStatus())) {
+            throw new DbWorldException("Cannot start aria2 GID " + gid + ": " + status.getStatus());
+        }
+
+        try {
+            callRpc("aria2.changePosition", new Object[]{gid, 0, "POS_SET"}, null);
+        } catch (DbWorldException e) {
+            Aria2StatusParam latest = tellStatus(gid);
+            if (latest != null && ("active".equals(latest.getStatus())
+                    || "complete".equals(latest.getStatus()))) return;
+            throw e;
+        }
+        JsonNode options = callRpc("aria2.getGlobalOption", new Object[]{}, null);
+        String limitText = options.path("max-concurrent-downloads").asText();
+        int limit;
+        try {
+            limit = Integer.parseInt(limitText);
+        } catch (NumberFormatException e) {
+            throw new DbWorldException("Invalid aria2 max-concurrent-downloads: " + limitText, e);
+        }
+        Aria2GlobalStat globalStat = getGlobalStat();
+        Integer active = globalStat != null ? globalStat.getNumActive() : null;
+        if (limit < 1 || active == null || active < 0 || active == Integer.MAX_VALUE) {
+            throw new DbWorldException("Invalid aria2 concurrency or active download count");
+        }
+        int required = Math.max(limit, active + 1);
+        if (required > limit) {
+            callRpc("aria2.changeGlobalOption",
+                    new Object[]{Map.of("max-concurrent-downloads", String.valueOf(required))}, null);
+            log.info("Raised aria2 max-concurrent-downloads from {} to {} for GID {}", limit, required, gid);
+        }
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // Lifecycle management
     // ──────────────────────────────────────────────────────────────────────────
@@ -146,8 +189,20 @@ public class Aria2RpcService {
         }
     }
 
-    /** Immediate cancel — does not wait for pending I/O. */
+    /**
+     * Immediate cancel — does not wait for pending I/O. A torrent's metadata GID hands over to the
+     * real payload GID (followedBy); removing only the metadata GID left the payload running/seeding,
+     * so re-adding the same torrent then failed with "duplicate infohash".
+     */
     public void forceRemove(String gid) {
+        for (String follower : followersOf(gid)) {
+            try {
+                callRpc("aria2.forceRemove", new Object[]{follower}, mappingService.getJobIdByGid(gid));
+                log.info("Force-removed followed-by GID {} of {}", follower, gid);
+            } catch (Exception e) {
+                if (!isGidNotFound(e)) log.warn("forceRemove failed for followed-by GID {}: {}", follower, e.getMessage());
+            }
+        }
         try {
             callRpc("aria2.forceRemove", new Object[]{gid}, mappingService.getJobIdByGid(gid));
             mappingService.removeByGid(gid);
@@ -161,6 +216,32 @@ public class Aria2RpcService {
             log.error("forceRemove failed for GID {}", gid, e);
             throw new DbWorldException("forceRemove failed for GID " + gid + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Drop a stopped download (and its followers) from aria2's result list so the same URI/torrent
+     * can be added again cleanly. Best-effort: a GID that is gone or still stopping is ignored.
+     */
+    public void removeDownloadResult(String gid) {
+        List<String> gids = new java.util.ArrayList<>(followersOf(gid));
+        gids.add(gid);
+        for (String g : gids) {
+            try {
+                callRpc("aria2.removeDownloadResult", new Object[]{g}, null);
+            } catch (Exception e) {
+                log.debug("removeDownloadResult skipped for GID {}: {}", g, e.getMessage());
+            }
+        }
+    }
+
+    private List<String> followersOf(String gid) {
+        try {
+            Aria2StatusParam s = tellStatus(gid, Aria2StatusKeys.FOLLOWED_BY_KEY);
+            if (s != null && s.getFollowedBy() != null) return s.getFollowedBy();
+        } catch (Exception e) {
+            log.debug("Could not read followedBy for GID {}: {}", gid, e.getMessage());
+        }
+        return List.of();
     }
 
     // ──────────────────────────────────────────────────────────────────────────

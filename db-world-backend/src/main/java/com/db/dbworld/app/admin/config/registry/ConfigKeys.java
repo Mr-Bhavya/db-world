@@ -43,6 +43,10 @@ public final class ConfigKeys {
     // When true, a DRAFT record is auto-published (and its "new title" push fires) the moment its
     // first media file finishes ingesting — otherwise an admin publishes it manually.
     public static final String CINEMA_RECORD_AUTO_PUBLISH           = "cinema.record.auto-publish-on-media";
+    public static final String CINEMA_AI_EDITORIAL_BASE_URL         = "cinema.ai-editorial.base-url";
+    public static final String CINEMA_AI_EDITORIAL_MODEL            = "cinema.ai-editorial.model";
+    public static final String CINEMA_AI_EDITORIAL_TIMEOUT_SECONDS  = "cinema.ai-editorial.timeout-seconds";
+    public static final String CINEMA_AI_EDITORIAL_BATCH_SIZE       = "cinema.ai-editorial.batch-size";
 
     // IPO Tracker (IPO Guru API key is a SECRET — read from env IPO_GURU_API_KEY, not here)
     // Poll cadence is NOT a setting here — it lives in scheduler_job_config (job id "ipo-poll"),
@@ -55,6 +59,19 @@ public final class ConfigKeys {
     public static final String IPO_NSE_BASE_URL                     = "ipo.nse.base-url";
     public static final String IPO_CHITTORGARH_BASE_URL             = "ipo.chittorgarh.base-url";
     public static final String IPO_INVESTORGAIN_BASE_URL            = "ipo.investorgain.base-url";
+    public static final String IPO_IPOGURU_LIST_PATH                 = "ipo.ipoguru.list-path";
+    public static final String IPO_NSE_HOME_PATH                     = "ipo.nse.home-path";
+    public static final String IPO_NSE_CURRENT_PATH                  = "ipo.nse.current-path";
+    public static final String IPO_NSE_UPCOMING_PATH                 = "ipo.nse.upcoming-path";
+    public static final String IPO_NSE_DETAIL_PATH                   = "ipo.nse.detail-path";
+    public static final String IPO_NSE_HOLIDAY_PATH                  = "ipo.nse.holiday-path";
+    public static final String IPO_CHITTORGARH_LIST_PATH             = "ipo.chittorgarh.list-path";
+    public static final String IPO_INVESTORGAIN_REPORT_PATH          = "ipo.investorgain.report-path";
+    public static final String IPO_INVESTORGAIN_GMP_PATH             = "ipo.investorgain.gmp-path";
+    public static final String IPO_INVESTORGAIN_SUBSCRIPTION_PATH    = "ipo.investorgain.subscription-path";
+    public static final String IPO_INVESTORGAIN_LIVE_REPORT_PATH     = "ipo.investorgain.live-report-path";
+    public static final String IPO_INVESTORGAIN_DASHBOARD_PATH       = "ipo.investorgain.dashboard-path";
+    public static final String IPO_INVESTORGAIN_DETAIL_PATH          = "ipo.investorgain.detail-path";
     // How many per-IPO investorgain detail fetches one refresh pass may spend. Candidates are
     // rotated least-recently-refreshed first, so this sets how FAST every tracked IPO comes round,
     // not which ones ever do.

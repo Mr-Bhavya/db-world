@@ -14,6 +14,11 @@
  * The Keystore key is invalidated by the OS if the device lock screen is removed
  * or reset, which surfaces as KEY_INVALIDATED → we wipe the snapshot and fall
  * back to online sync. Nothing here runs (or stores anything) off Android.
+ *
+ * What is cached is the full vault with its secrets, from GET /api/pm/snapshot:
+ * the list (GET /api/pm/) no longer carries any, so caching it would leave
+ * nothing to show offline. A copy written before that change has the same shape.
+ * useVault turns the decrypted copy back into the list's summaries.
  */
 import { vaultCryptoAvailable, vcWrapKey, vcUnwrapKey, vcReset } from '@platform/android/vaultCrypto';
 
@@ -67,11 +72,20 @@ const idbClear = () => idbRun('readwrite', (s) => s.clear());
 // ── public API ───────────────────────────────────────────────────────────────
 
 /**
- * Write-through: encrypt + persist the freshly-fetched vault. Best-effort and
+ * Write-through: encrypt + persist the freshly-fetched snapshot. Best-effort and
  * silent — a device with no lock screen (NO_LOCK) or any failure simply means
  * "no offline copy this time". Never prompts. Fire-and-forget from the caller.
+ *
+ * isCurrent() says the session that asked for this copy is still signed in. A sign-out can land
+ * anywhere in the awaits below, after the caller's own check: it is asked again right before the
+ * write, and once more after it, when a sign-out that wiped the store meanwhile means the record
+ * just written is removed again.
+ *
+ * version is the server's fingerprint of this snapshot (GET /api/pm/snapshot/version), kept beside
+ * it so the next load can tell whether the copy is still current (cachedVaultVersion). It is a keyed
+ * hash that reveals nothing, so it is stored as it is.
  */
-export async function cacheVault(userId, vault) {
+export async function cacheVault(userId, vault, { isCurrent = () => true, version = null } = {}) {
   if (!offlineVaultSupported() || !userId) return;
   try {
     const { subtle } = globalThis.crypto;
@@ -81,14 +95,23 @@ export async function cacheVault(userId, vault) {
     const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plaintext);
     const rawKey = await subtle.exportKey('raw', aesKey);
     const wrapped = await vcWrapKey(abToB64(rawKey)); // Keystore public-key wrap (no prompt)
+    if (!isCurrent()) return;
     await idbPut(String(userId), {
       userId: String(userId),
       wrapped,
       iv: abToB64(iv.buffer),
       ct: abToB64(ct),
       syncedAt: Date.now(),
+      version,
     });
+    if (!isCurrent()) await idbDelete(String(userId));
   } catch { /* best-effort; leave any previous snapshot intact */ }
+}
+
+/** The server fingerprint the user's offline copy was saved with; null when there is none (or an older copy). */
+export async function cachedVaultVersion(userId) {
+  if (!offlineVaultSupported() || !userId) return null;
+  try { return (await idbGet(String(userId)))?.version ?? null; } catch { return null; }
 }
 
 /** Is there a local snapshot for this user? (Used to decide whether to offer offline.) */

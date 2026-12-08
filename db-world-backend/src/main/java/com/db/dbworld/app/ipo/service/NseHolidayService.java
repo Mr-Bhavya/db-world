@@ -31,8 +31,8 @@ import java.util.stream.Collectors;
  * {@code ipo.market.holidays} list. Called each poll cycle by {@code IpoPollScheduler} via
  * {@link #refreshIfNeeded()} — a no-op once the current year is already stored.
  *
- * <p>Best-effort by design: NSE blocks non-browser clients (same anti-bot dance as {@link
- * com.db.dbworld.app.ipo.source.NseSource} — bootstrap a page for cookies, then replay them). ANY
+ * <p>Best-effort by design: bootstrap an NSE page and replay any cookies it returns, as in {@link
+ * com.db.dbworld.app.ipo.source.NseSource}. Some hosts return the feed without cookies. Any
  * failure just leaves the existing list untouched and retries on a later day; it never throws, so a
  * holiday-sync hiccup can't affect the poll. The recurring {@code MM-DD} fixed holidays and weekend
  * handling keep working regardless.
@@ -117,19 +117,20 @@ public class NseHolidayService {
         return false;
     }
 
-    /** Bootstrap NSE session cookies then GET the holiday feed; empty set on any failure. */
+    /** Bootstrap NSE, replay any session cookies, then GET the holiday feed; empty set on failure. */
     Set<LocalDate> fetchTradingHolidays() {
         try {
-            String homeUrl = baseUrl() + HOME_PATH;
+            String homeUrl = baseUrl() + configuredPath(ConfigKeys.IPO_NSE_HOME_PATH, HOME_PATH);
             IpoHttpResponse home = httpClient.get(homeUrl, browserHeaders(null));
             String cookie = buildCookieHeader(home.header(HttpHeaders.SET_COOKIE));
-            if (cookie == null || cookie.isBlank()) {
-                log.warn("NSE holiday sync: bootstrap returned no session cookie");
-                return Set.of();
-            }
             Map<String, String> headers = browserHeaders(homeUrl);
-            headers.put(HttpHeaders.COOKIE, cookie);
-            IpoHttpResponse response = httpClient.get(baseUrl() + HOLIDAY_PATH, headers);
+            if (cookie == null || cookie.isBlank()) {
+                log.info("NSE holiday sync: bootstrap returned no session cookie; requesting public feed without one");
+            } else {
+                headers.put(HttpHeaders.COOKIE, cookie);
+            }
+            IpoHttpResponse response = httpClient.get(
+                    baseUrl() + configuredPath(ConfigKeys.IPO_NSE_HOLIDAY_PATH, HOLIDAY_PATH), headers);
             return parseCmHolidays(response.body());
         } catch (Exception e) {
             log.warn("NSE holiday fetch failed (likely anti-bot block or upstream change): {}", e.toString());
@@ -171,6 +172,11 @@ public class NseHolidayService {
         String configured = settings.getString(ConfigKeys.IPO_NSE_BASE_URL);
         String base = (configured == null || configured.isBlank()) ? DEFAULT_BASE_URL : configured.trim();
         return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+    }
+
+    private String configuredPath(String key, String fallback) {
+        String configured = settings.getString(key);
+        return configured == null || configured.isBlank() ? fallback : configured.trim();
     }
 
     private static Map<String, String> browserHeaders(String referer) {

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,11 +62,12 @@ fun PlayerSheet(title: String, onDismiss: () -> Unit, content: @Composable Colum
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 440.dp)
+                Modifier.fillMaxWidth(0.62f).widthIn(max = 720.dp).heightIn(max = 400.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(PlayerTheme.SheetBg)
                     // Swallow taps so tapping inside the card doesn't reach the scrim's dismiss.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -80,7 +82,7 @@ fun PlayerSheet(title: String, onDismiss: () -> Unit, content: @Composable Colum
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, color = PlayerTheme.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f))
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "Close", tint = PlayerTheme.TextDim,
                             modifier = Modifier.size(20.dp))
                     }
@@ -104,16 +106,28 @@ fun SheetSection(label: String) {
 @Composable
 fun SheetRow(label: String, selected: Boolean, subtitle: String? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color(0x0D14B8A6) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            Modifier.width(3.dp).height(30.dp).clip(RoundedCornerShape(2.dp))
+                .background(if (selected) PlayerTheme.Teal else Color.Transparent),
+        )
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(label, color = if (selected) PlayerTheme.Teal else PlayerTheme.Text, fontSize = 15.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            if (subtitle != null) Text(subtitle, color = PlayerTheme.TextMuted, fontSize = 12.sp)
+            if (subtitle != null) Text(
+                subtitle, color = PlayerTheme.TextMuted, fontSize = 11.5.sp,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
-        if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = PlayerTheme.Teal)
+        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = PlayerTheme.Teal,
+            modifier = Modifier.size(18.dp))
     }
 }
 
@@ -134,10 +148,11 @@ fun AudioSubtitleSheet(
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth(0.64f).widthIn(max = 760.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(PlayerTheme.SheetBg)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -148,22 +163,33 @@ fun AudioSubtitleSheet(
                 ) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x59FFFFFF)))
                 }
-                Text("Audio & Subtitles", color = PlayerTheme.Text, fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                Row(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Audio & Subtitles", color = PlayerTheme.Text, fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = PlayerTheme.TextDim)
+                    }
+                }
+                Text(
+                    if (state.subtitleTracks.isEmpty()) "No embedded subtitles detected"
+                    else "${state.subtitleTracks.size} selectable caption track${if (state.subtitleTracks.size == 1) "" else "s"}",
+                    color = PlayerTheme.TextMuted, fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                Row(Modifier.fillMaxWidth().heightIn(max = 190.dp)) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         SheetSection("Audio")
                         if (state.audioTracks.isEmpty()) {
                             Text("None", color = PlayerTheme.TextMuted, fontSize = 14.sp, modifier = Modifier.padding(8.dp))
                         }
-                        state.audioTracks.forEach { t -> SheetRow(t.label, t.id == state.selectedAudioId) { onSelectAudio(t.id) } }
+                        state.audioTracks.forEach { t -> SheetRow(t.label, t.id == state.selectedAudioId, t.detail.ifEmpty { null }) { onSelectAudio(t.id) } }
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Color(0x1FFFFFFF)))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         SheetSection("Subtitles")
                         SheetRow("Off", state.selectedSubtitleId < 0) { onSelectSubtitle(-1) }
-                        state.subtitleTracks.forEach { t -> SheetRow(t.label, t.id == state.selectedSubtitleId) { onSelectSubtitle(t.id) } }
+                        state.subtitleTracks.forEach { t -> SheetRow(t.label, t.id == state.selectedSubtitleId, t.detail.ifEmpty { null }) { onSelectSubtitle(t.id) } }
                     }
                 }
             }
@@ -175,19 +201,28 @@ fun AudioSubtitleSheet(
 @Composable
 fun SpeedSheet(speeds: List<Float>, current: Float, onSelect: (Float) -> Unit, onDismiss: () -> Unit) {
     PlayerSheet("Playback speed", onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)
+                .clip(RoundedCornerShape(14.dp)).background(Color(0x0FFFFFFF)).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             speeds.forEach { s ->
                 val sel = s == current
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                        .background(if (sel) PlayerTheme.Teal else Color(0x1FFFFFFF))
-                        .clickable { onSelect(s) }.padding(vertical = 13.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                        .background(if (sel) Color(0x2414B8A6) else Color.Transparent)
+                        .clickable { onSelect(s) }.padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         if (s == 1f) "1×" else "${if (s % 1f == 0f) s.toInt().toString() else s.toString()}×",
-                        color = if (sel) Color(0xFF06201D) else PlayerTheme.Text,
-                        fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                        color = if (sel) PlayerTheme.Teal else PlayerTheme.TextDim,
+                        fontSize = 15.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                    )
+                    Box(
+                        Modifier.padding(top = 5.dp).width(18.dp).height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(if (sel) PlayerTheme.Teal else Color.Transparent),
                     )
                 }
             }
@@ -217,10 +252,11 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth(0.66f).widthIn(max = 820.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(PlayerTheme.SheetBg)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -234,7 +270,7 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Media info", color = PlayerTheme.Text, fontSize = 16.sp,
                         fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "Close", tint = PlayerTheme.TextDim,
                             modifier = Modifier.size(20.dp))
                     }

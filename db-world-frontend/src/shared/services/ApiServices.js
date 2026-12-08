@@ -584,7 +584,7 @@ export const findAllHost = async () => {
 
 // Public brand/site search (logo.dev proxy) — for the "add credential" URL field
 // when a site/app isn't already in the vault. Returns [] on any failure so the
-// caller degrades gracefully to no suggestions.
+// caller still receives the backend's bundled brand fallback.
 export const searchBrands = async (q) => {
   try {
     const response = await axiosInstance.get('/api/brand/search', { params: { q } });
@@ -626,6 +626,8 @@ export const updateCredential = async (pmId, credential) => {
   }
 };
 
+// The vault list: no secrets, only which ones each entry has (hasPassword, ...), its strength and
+// whether it is reused. A secret is read with getSecret, one at a time.
 export const getCredential = async () => {
   try {
     const response = await axiosInstance.get('/api/pm/');
@@ -636,12 +638,110 @@ export const getCredential = async () => {
   }
 };
 
+// One secret of an entry: field is 'password' | 'pin' | 'notes' | 'custom:<fieldId>' | 'history:<historyId>'.
+// Resolves to { data: { value } }. 404 for another user's entry or one in Trash, 429 past 60 reads a minute.
+// The value is never logged here: only the status goes to the console on failure.
+export const getSecret = async (credentialId, field) => {
+  try {
+    const response = await axiosInstance.get(`/api/pm/credential/${credentialId}/secret`, { params: { field } });
+    return response.data;
+  } catch (error) {
+    console.error('Error reading a vault secret:', error?.response?.status ?? error?.message);
+    throw error;
+  }
+};
+
+// Every live entry with its secrets, for the encrypted offline copy on the installed Android app only.
+// Every secret of one entry ({ password, pin, notes, customFields: { [fieldId]: value } }) in one
+// read: what the edit form opens with.
+export const getEntrySecrets = async (credentialId) => {
+  try {
+    const response = await axiosInstance.get(`/api/pm/credential/${credentialId}/secrets`);
+    return response.data;
+  } catch (error) {
+    console.error('Error reading the secrets of a vault entry:', error?.response?.status ?? error?.message);
+    throw error;
+  }
+};
+
+// The snapshot's fingerprint ({ version }): it changes whenever the snapshot would. The offline copy
+// keeps the one it was saved with, and the snapshot is downloaded again only when they differ.
+export const getSnapshotVersion = async () => {
+  const response = await axiosInstance.get('/api/pm/snapshot/version');
+  return response.data;
+};
+
+export const getSnapshot = async () => {
+  try {
+    const response = await axiosInstance.get('/api/pm/snapshot');
+    return response.data;
+  } catch (error) {
+    console.error('Error fetching the vault snapshot:', error?.response?.status ?? error?.message);
+    throw error;
+  }
+};
+
+// Both deletes move the entry to Trash (the server soft-deletes); it is removed for good 30 days later.
 export const deleteCredentialByCredentialId = async (credentialId) => {
   try {
     const response = await axiosInstance.delete(`/api/pm/credential/${credentialId}`);
     return response.data;
   } catch (error) {
     console.error('Error deleting credential:', error);
+    throw error;
+  }
+};
+
+// Password history: the last 5 passwords an entry had, newest first. 404 for another user's entry or one in Trash.
+export const getHistory = async (credentialId) => {
+  try {
+    const response = await axiosInstance.get(`/api/pm/credential/${credentialId}/history`);
+    return response.data;
+  } catch (error) {
+    console.error('Error fetching password history:', error);
+    throw error;
+  }
+};
+
+// Puts a history password back as the current one; the password it replaces goes into the history.
+export const restorePassword = async (credentialId, historyId) => {
+  try {
+    const response = await axiosInstance.post(`/api/pm/credential/${credentialId}/history/${historyId}/restore`);
+    return response.data;
+  } catch (error) {
+    console.error('Error restoring password:', error);
+    throw error;
+  }
+};
+
+// Vault Trash
+export const getTrash = async () => {
+  try {
+    const response = await axiosInstance.get('/api/pm/trash');
+    return response.data;
+  } catch (error) {
+    console.error('Error fetching trash:', error);
+    throw error;
+  }
+};
+
+// 409 when a live entry with the same name and username exists: the caller shows the server's message.
+export const restoreCredential = async (credentialId) => {
+  try {
+    const response = await axiosInstance.post(`/api/pm/trash/${credentialId}/restore`);
+    return response.data;
+  } catch (error) {
+    console.error('Error restoring credential:', error);
+    throw error;
+  }
+};
+
+export const purgeCredential = async (credentialId) => {
+  try {
+    const response = await axiosInstance.delete(`/api/pm/trash/${credentialId}`);
+    return response.data;
+  } catch (error) {
+    console.error('Error deleting credential forever:', error);
     throw error;
   }
 };

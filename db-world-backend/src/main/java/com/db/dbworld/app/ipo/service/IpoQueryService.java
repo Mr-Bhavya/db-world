@@ -39,9 +39,6 @@ public class IpoQueryService {
     private static final String TYPE_ALL = "all";
     private static final String STATUS_LISTED = "listed";
 
-    /** Merge tombstones to follow before giving up — a defence against a hand-edited cycle, not a
-     *  case this code can create (survivors are always picked from live rows). */
-    private static final int MAX_MERGE_HOPS = 5;
     private static final String SORT_GMP = "gmp";
     private static final String SORT_SUBSCRIPTION = "subscription";
     private static final String SORT_CLOSING = "closing";
@@ -133,7 +130,7 @@ public class IpoQueryService {
                 // always the emptier of the two, so it shows as a card with no GMP.
                 .filter(e -> e.getMergedIntoId() == null)
                 .filter(e -> matchesType(e, type))
-                .filter(e -> !isStaleListed(e, staleListedCutoff))
+                .filter(e -> !isStaleCompleted(e, staleListedCutoff))
                 .sorted(sortComparator(sort))
                 .map(mapper::toSummary)
                 .toList();
@@ -155,11 +152,20 @@ public class IpoQueryService {
      * listing date before {@code cutoff}. A null cutoff (feature off) or a listed IPO with no
      * listing date is never hidden.
      */
-    private static boolean isStaleListed(IpoListingEntity entity, LocalDate cutoff) {
-        return cutoff != null
-                && STATUS_LISTED.equalsIgnoreCase(entity.getStatus())
-                && entity.getListingDate() != null
-                && entity.getListingDate().isBefore(cutoff);
+    private static boolean isStaleCompleted(IpoListingEntity entity, LocalDate cutoff) {
+        if (cutoff == null) return false;
+        if (STATUS_LISTED.equalsIgnoreCase(entity.getStatus())) {
+            return entity.getListingDate() != null && entity.getListingDate().isBefore(cutoff);
+        }
+        if ("closed".equalsIgnoreCase(entity.getStatus())) {
+            LocalDate completionDate = entity.getListingDate() != null
+                    ? entity.getListingDate()
+                    : entity.getCloseDate();
+            return completionDate != null
+                    && completionDate.isBefore(cutoff)
+                    && !IpoStatusSweepService.hasConfirmedListing(entity, cutoff);
+        }
+        return false;
     }
 
     /**
@@ -175,12 +181,26 @@ public class IpoQueryService {
     public IpoDetailDto detail(String id) {
         IpoListingEntity entity = listingRepository.findById(id)
                 .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
-        for (int hops = 0; entity.getMergedIntoId() != null && hops < MAX_MERGE_HOPS; hops++) {
-            String survivorId = entity.getMergedIntoId();
-            entity = listingRepository.findById(survivorId)
-                    .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
-        }
-        return withDerivedTimelineDates(mapper.toDetail(entity));
+        entity = IpoMergeResolver.resolve(listingRepository, entity);
+        IpoDetailDto detail = mapper.toDetail(entity);
+        detail = new IpoDetailDto(
+                detail.id(), detail.companyName(), detail.ipoType(), detail.status(),
+                detail.openDate(), detail.closeDate(), detail.allotmentDate(), detail.listingDate(),
+                detail.priceMin(), detail.priceMax(), detail.listingPrice(), detail.listingGainPct(),
+                detail.gmp(), detail.gmpPct(), detail.subTotal(), detail.lotSize(), detail.issueSize(),
+                detail.listingExchange(), detail.allotmentStatus(), detail.registrar(), detail.registrarUrl(),
+                detail.logoUrl(), detail.logoDomain(), detail.about(), detail.refundDate(), detail.dematDate(),
+                detail.faceValue(), detail.freshIssue(), detail.offerForSale(), detail.tickerSymbol(),
+                detail.strengths(), detail.risks(), detail.foundedYear(), detail.managingDirector(),
+                detail.parentCompany(), detail.sector(), detail.headquarters(), detail.website(),
+                detail.kpis(), detail.issueObjects(), detail.leadManagers(), detail.issueDetails(),
+                detail.gmpRating(), detail.gmpMin(), detail.gmpMax(), detail.gmpUpdatedLabel(),
+                detail.estimatedListingPrice(), detail.subjectToSauda(), detail.estProfit(), detail.peRatio(),
+                detail.anchorInvestor(), detail.allotmentLink(), detail.subscriptionUpdatedLabel(),
+                detail.aiAnalysis(), detail.aiView(), detail.aiConfidenceScore(), detail.aiModel(),
+                entity.isAiAnalysisStale(),
+                entity.isAiSearchIndexEligible());
+        return withDerivedTimelineDates(detail);
     }
 
     /**
@@ -190,21 +210,24 @@ public class IpoQueryService {
      * "FY 2021-22"). Empty (not 404) if none captured.
      */
     public List<IpoFinancialDto> financials(String id) {
-        return financialRepository.findByIpoIdOrderByPeriodEndAsc(id).stream()
+        return financialRepository.findByIpoIdOrderByPeriodEndAsc(
+                        IpoMergeResolver.resolveIdIfPresent(listingRepository, id)).stream()
                 .map(mapper::toFinancial)
                 .toList();
     }
 
     /** Chronological GMP series for the chart; empty (not 404) if the IPO has no history yet. */
     public List<GmpPointDto> gmpHistory(String id) {
-        return gmpHistoryRepository.findByIpoIdOrderByCapturedAtAsc(id).stream()
+        return gmpHistoryRepository.findByIpoIdOrderByCapturedAtAsc(
+                        IpoMergeResolver.resolveIdIfPresent(listingRepository, id)).stream()
                 .map(mapper::toGmpPoint)
                 .toList();
     }
 
     /** Chronological subscription series for the chart; empty (not 404) if none captured yet. */
     public List<SubscriptionPointDto> subscriptionHistory(String id) {
-        return subscriptionHistoryRepository.findByIpoIdOrderByCapturedAtAsc(id).stream()
+        return subscriptionHistoryRepository.findByIpoIdOrderByCapturedAtAsc(
+                        IpoMergeResolver.resolveIdIfPresent(listingRepository, id)).stream()
                 .map(mapper::toSubscriptionPoint)
                 .toList();
     }
@@ -244,7 +267,10 @@ public class IpoQueryService {
                 dto.kpis(), dto.issueObjects(), dto.leadManagers(), dto.issueDetails(),
                 dto.gmpRating(), dto.gmpMin(), dto.gmpMax(), dto.gmpUpdatedLabel(),
                 dto.estimatedListingPrice(), dto.subjectToSauda(), dto.estProfit(), dto.peRatio(),
-                dto.anchorInvestor(), dto.allotmentLink(), dto.subscriptionUpdatedLabel());
+                dto.anchorInvestor(), dto.allotmentLink(), dto.subscriptionUpdatedLabel(),
+                dto.aiAnalysis(), dto.aiView(), dto.aiConfidenceScore(), dto.aiModel(),
+                dto.aiAnalysisStale(),
+                dto.searchIndexEligible());
     }
 
     /** The given date, rolled forward to the next trading day — skips weekends AND configured NSE holidays. */

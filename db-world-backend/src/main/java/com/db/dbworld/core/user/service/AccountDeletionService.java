@@ -83,6 +83,21 @@ public class AccountDeletionService {
     );
 
     /**
+     * The vault's child rows, deleted before PASSWORD_MANAGER, in the order the foreign keys need:
+     * password history and custom fields point at an entry, an entry points at its group. The group
+     * delete in {@link #PURGE_TABLES} fails while any of them is left (the keys have no ON DELETE
+     * CASCADE), so these run first. Each reaches the user through the group's {@code user} column.
+     */
+    private static final String VAULT_GROUPS = "(SELECT pm.id FROM PASSWORD_MANAGER pm WHERE pm.user = :userId)";
+    private static final String VAULT_ENTRIES =
+            "(SELECT c.id FROM CREDENTIALS c WHERE c.password_manager IN " + VAULT_GROUPS + ")";
+    private static final List<String> VAULT_PURGE_SQL = List.of(
+            "DELETE FROM CREDENTIAL_HISTORY WHERE credential_id IN " + VAULT_ENTRIES,
+            "DELETE FROM CREDENTIAL_CUSTOM_FIELDS WHERE credential_id IN " + VAULT_ENTRIES,
+            "DELETE FROM CREDENTIALS WHERE password_manager IN " + VAULT_GROUPS
+    );
+
+    /**
      * Rows kept with the user reference nulled.
      *
      * <p>Reviews stay so other people's threads and the rating averages keep their shape, and
@@ -183,6 +198,13 @@ public class AccountDeletionService {
             }
         }
 
+        for (final String sql : VAULT_PURGE_SQL) {
+            final int deleted = executeUpdate(sql, userId);
+            if (deleted > 0) {
+                log.info("Purged {} vault rows by [{}] for userId={}", deleted, sql, userId);
+            }
+        }
+
         for (final UserOwnedTable target : PURGE_TABLES) {
             final int deleted = executeUpdate(
                     "DELETE FROM %s WHERE %s = :userId"
@@ -213,9 +235,15 @@ public class AccountDeletionService {
     // ==============================
 
     /**
-     * Runs one purge statement, tolerating a table that is absent or shaped differently so a
-     * drifted schema cannot abort the whole purge. Failures are logged at ERROR precisely
-     * because a silently skipped table means personal data left behind.
+     * Runs one purge statement and turns its failure into a logged ERROR and a count of 0, so the
+     * statements after it are still tried.
+     *
+     * <p>That does not make the purge tolerant of a missing or drifted table. This runs inside
+     * {@link #purge}'s single transaction, and the JPA provider marks that transaction
+     * rollback-only when a native statement fails: the swallowed exception does not undo that. The
+     * remaining statements run, but at commit the whole purge is rolled back (the caller gets an
+     * exception), so nothing is erased and the account stays pending deletion until the statement is
+     * fixed. The ERROR log is what tells an operator why.
      */
     private int executeUpdate(final String sql, final long userId) {
         try {

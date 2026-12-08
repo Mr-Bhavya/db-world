@@ -32,11 +32,9 @@ import static com.db.dbworld.app.ipo.source.support.IpoJsonUtil.text;
  * Authoritative source for dates/status/pricing and live subscription: the NSE (National Stock
  * Exchange) public site.
  *
- * <p>NSE blocks non-browser clients, so every call needs a two-step "bootstrap" dance: first a GET
- * against a normal NSE page to receive session cookies, then the actual data call(s) replaying
- * those cookies with a realistic User-Agent/Accept/Referer. This is fragile by nature (NSE can
- * change its anti-bot behaviour at any time) — ANY failure is non-fatal for the whole source: log
- * a warning and return {@code []}.
+ * <p>First visit an NSE page, then replay any session cookies on the data calls. Some NSE hosts
+ * return valid public data without setting a cookie. A bootstrap or complete feed failure is
+ * reported to the scheduler; other sources can still continue.
  *
  * <p>Three endpoints are used, all confirmed against real responses captured from the browser
  * DevTools Network tab (field names below are taken straight from those samples, not guessed):
@@ -142,14 +140,15 @@ public class NseSource implements IpoSource {
     public List<IpoDto> fetchAll() {
         Map<String, String> dataHeaders;
         try {
-            String homeUrl = baseUrl() + HOME_PATH;
+            String homeUrl = baseUrl() + configuredPath(ConfigKeys.IPO_NSE_HOME_PATH, HOME_PATH);
             IpoHttpResponse home = httpClient.get(homeUrl, browserHeaders(null));
             String cookie = buildCookieHeader(home.header(HttpHeaders.SET_COOKIE));
-            if (cookie == null || cookie.isBlank()) {
-                throw new SourceFetchException("NSE: bootstrap request returned no session cookie");
-            }
             dataHeaders = browserHeaders(homeUrl);
-            dataHeaders.put(HttpHeaders.COOKIE, cookie);
+            if (cookie == null || cookie.isBlank()) {
+                log.info("NSE bootstrap returned no session cookie; requesting public feeds without one");
+            } else {
+                dataHeaders.put(HttpHeaders.COOKIE, cookie);
+            }
         } catch (Exception e) {
             // Anti-bot block, cookie/session failure, or a hard failure while bootstrapping.
             log.warn("NSE fetch failed (likely anti-bot block or upstream change): {}", e.toString());
@@ -161,7 +160,8 @@ public class NseSource implements IpoSource {
         List<CurrentIssue> openIssues = fetchCurrentIssues(dataHeaders);
         List<IpoDto> upcoming = fetchUpcoming(dataHeaders);
         if (openIssues == null && upcoming == null) {
-            throw new SourceFetchException("NSE: both the current-issue and upcoming feeds failed");
+            throw new SourceFetchException("NSE: both the current-issue and upcoming feeds failed"
+                    + (dataHeaders.containsKey(HttpHeaders.COOKIE) ? "" : " after bootstrap returned no session cookie"));
         }
 
         List<IpoDto> result = new ArrayList<>();
@@ -190,9 +190,9 @@ public class NseSource implements IpoSource {
      */
     private List<CurrentIssue> fetchCurrentIssues(Map<String, String> headers) {
         try {
-            String currentUrl = baseUrl() + CURRENT_PATH;
+            String currentUrl = baseUrl() + configuredPath(ConfigKeys.IPO_NSE_CURRENT_PATH, CURRENT_PATH);
             IpoHttpResponse data = httpClient.get(currentUrl, headers);
-            JsonNode array = resolveArray(MAPPER.readTree(data.body()));
+            JsonNode array = resolveArray(parseBody(data.body(), currentUrl));
             if (array == null) {
                 log.warn("NSE: unexpected response shape at {}", currentUrl);
                 return null;
@@ -211,9 +211,9 @@ public class NseSource implements IpoSource {
     /** Upcoming (not-yet-open) issues. Null when the feed failed; never throws. */
     private List<IpoDto> fetchUpcoming(Map<String, String> headers) {
         try {
-            String upcomingUrl = baseUrl() + UPCOMING_PATH;
+            String upcomingUrl = baseUrl() + configuredPath(ConfigKeys.IPO_NSE_UPCOMING_PATH, UPCOMING_PATH);
             IpoHttpResponse data = httpClient.get(upcomingUrl, headers);
-            JsonNode array = resolveArray(MAPPER.readTree(data.body()));
+            JsonNode array = resolveArray(parseBody(data.body(), upcomingUrl));
             if (array == null) {
                 log.warn("NSE: unexpected response shape at {}", upcomingUrl);
                 return null;
@@ -296,9 +296,10 @@ public class NseSource implements IpoSource {
      */
     private IpoDto enrichFromDetail(IpoDto dto, String symbol, String series, Map<String, String> headers) {
         try {
-            String url = (baseUrl() + DETAIL_PATH_TEMPLATE).formatted(encode(symbol), encode(series));
+            String url = (baseUrl() + configuredPath(ConfigKeys.IPO_NSE_DETAIL_PATH, DETAIL_PATH_TEMPLATE))
+                    .formatted(encode(symbol), encode(series));
             IpoHttpResponse response = httpClient.get(url, headers);
-            JsonNode root = MAPPER.readTree(response.body());
+            JsonNode root = parseBody(response.body(), url);
 
             Map<String, BigDecimal> categories = new LinkedHashMap<>();
             BigDecimal total = null;
@@ -503,6 +504,21 @@ public class NseSource implements IpoSource {
 
     private static String encode(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private String configuredPath(String key, String fallback) {
+        String configured = settingsService.getString(key);
+        return configured == null || configured.isBlank() ? fallback : configured.trim();
+    }
+
+    private static JsonNode parseBody(String body, String url) throws com.fasterxml.jackson.core.JsonProcessingException {
+        if (body == null || body.isBlank()) {
+            throw new SourceFetchException("NSE returned an empty response body for " + url);
+        }
+        if (!body.stripLeading().startsWith("{") && !body.stripLeading().startsWith("[")) {
+            throw new SourceFetchException("NSE returned non-JSON content for " + url);
+        }
+        return MAPPER.readTree(body);
     }
 
     private static Map<String, String> browserHeaders(String referer) {
