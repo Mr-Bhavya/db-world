@@ -2,7 +2,11 @@ package com.db.dbworld.core.push;
 
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.HttpClientErrorException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,5 +112,18 @@ class FcmPushSenderTest {
         assertThat(FcmPushSender.collapseKey(null)).isNull();
         assertThat(FcmPushSender.collapseKey(Map.of())).isNull();
         assertThat(FcmPushSender.collapseKey(Map.of("kind", " "))).isNull();
+    }
+
+    @Test
+    void isUnregistered_onlyForDeadTokenResponses() {
+        assertThat(FcmPushSender.isUnregistered(HttpClientErrorException.create(
+                HttpStatus.NOT_FOUND, "Not Found", HttpHeaders.EMPTY, new byte[0], null))).isTrue();
+        assertThat(FcmPushSender.isUnregistered(HttpClientErrorException.create(
+                HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY,
+                "{\"error\":{\"details\":[{\"errorCode\":\"UNREGISTERED\"}]}}".getBytes(StandardCharsets.UTF_8),
+                StandardCharsets.UTF_8))).isTrue();
+        assertThat(FcmPushSender.isUnregistered(HttpClientErrorException.create(
+                HttpStatus.TOO_MANY_REQUESTS, "Quota", HttpHeaders.EMPTY, new byte[0], null))).isFalse();
+        assertThat(FcmPushSender.isUnregistered(new IllegalStateException("network"))).isFalse();
     }
 }

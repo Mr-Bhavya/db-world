@@ -78,6 +78,7 @@ const AUTH_ONLY_PATHS = [
   '/api/cinema/progress/',
   '/api/notifications/',
   '/api/push/register',
+  '/api/app/devices/check-in',
   // Powers the hero's resolution/HDR/audio badges. Private by design: it describes the
   // stored files, not the title. Signed-out visitors do not see those badges, and the
   // catalogue copy says so.
@@ -120,12 +121,10 @@ const drainQueue = (error, token) => {
  * Mints a fresh access token, and — now that tokens rotate — a fresh refresh token too.
  *
  * Coalescing concurrent callers onto one in-flight request is no longer just an optimisation.
- * The server spends the presented refresh token on every call, so two parallel refreshes would
- * make the second one look like a replay of an already-used token, which the backend correctly
- * treats as a stolen credential and responds to by revoking the entire session.
+ * The server tolerates a bounded retry window, but coalescing still avoids redundant rotations.
  *
  * Throws WITHOUT clearing the session — callers decide whether a failure is fatal (the 401
- * interceptor force-logs-out; the resume keep-alive stays quiet).
+ * interceptor and foreground revalidation both reject genuinely dead sessions).
  */
 export async function refreshAccessToken() {
   if (isRefreshing) {
@@ -140,11 +139,20 @@ export async function refreshAccessToken() {
     if (stored) headers[REFRESH_TOKEN_HEADER] = stored;
 
     // Plain axios (not the instance) to avoid interceptor recursion.
-    const { data } = await axios.post(
+    const requestRefresh = () => axios.post(
       `${BASE_URL}/api/auth/refresh-token`,
       {},
-      { withCredentials: true, headers }
+      { withCredentials: true, headers, timeout: 15_000 }
     );
+    let response;
+    try {
+      response = await requestRefresh();
+    } catch (error) {
+      // Retry a lost response inside the server's fixed grace window, not at the next poll.
+      if (error.response && error.response.status < 500) throw error;
+      response = await requestRefresh();
+    }
+    const { data } = response;
 
     const newToken = data?.data?.accessToken;
     if (!newToken) throw new Error('No accessToken in refresh response');

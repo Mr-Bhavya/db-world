@@ -2,6 +2,9 @@ package com.db.dbworld.security.auth.controller;
 
 import com.db.dbworld.config.JwtProperties;
 import com.db.dbworld.core.user.service.UserService;
+import com.db.dbworld.core.user.entity.UserEntity;
+import com.db.dbworld.core.role.entity.RoleEntity;
+import com.db.dbworld.core.role.enums.Role;
 import com.db.dbworld.security.auth.AuthenticationService;
 import com.db.dbworld.security.auth.BiometricDeviceService;
 import com.db.dbworld.security.auth.LoginRateLimiter;
@@ -16,11 +19,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -46,6 +53,7 @@ class AuthControllerRefreshCsrfTest {
     private AuthenticationService authenticationService;
     private DbWorldUtils dbWorldUtils;
     private AuthController controller;
+    private UserService userService;
 
     @BeforeEach
     void setUp() {
@@ -54,11 +62,12 @@ class AuthControllerRefreshCsrfTest {
 
         JwtProperties jwtProperties = mock(JwtProperties.class);
         when(jwtProperties.cookieSecure()).thenReturn(true);
-        when(jwtProperties.cookieSameSite()).thenReturn("None");
+        when(jwtProperties.cookieSameSite()).thenReturn("Lax");
         when(dbWorldUtils.getClientIpAddress(any())).thenReturn("203.0.113.7");
 
+        userService = mock(UserService.class);
         controller = new AuthController(
-                mock(UserService.class),
+                userService,
                 authenticationService,
                 mock(LoginRateLimiter.class),
                 mock(BiometricDeviceService.class),
@@ -117,5 +126,45 @@ class AuthControllerRefreshCsrfTest {
         ResponseEntity<?> response = controller.refreshAccessToken(null, request(null, null));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void nativeRefreshPrefersSecureStorageOverAStaleCookie() {
+        controller.refreshAccessToken("stale-cookie", request("android", "current-native-token"));
+        verify(authenticationService).refreshToken(org.mockito.ArgumentMatchers.eq("current-native-token"), any());
+    }
+
+    @Test
+    void webRefreshKeepsTheHttpOnlyCookieAndSetsSameSiteLax() {
+        ResponseEntity<?> response = controller.refreshAccessToken("web-cookie", request("web", "other-token"));
+        verify(authenticationService).refreshToken(org.mockito.ArgumentMatchers.eq("web-cookie"), any());
+        assertThat(response.getHeaders().getFirst("Set-Cookie"))
+                .contains("HttpOnly", "Secure", "SameSite=Lax");
+    }
+
+    @Test
+    void verifyReturnsCurrentDatabaseRoleRatherThanStaleTokenAuthorities() {
+        UserEntity user = new UserEntity();
+        RoleEntity role = new RoleEntity();
+        role.setName(Role.ADMIN);
+        user.setRole(role);
+        when(userService.getUserEntityByEmail("user@example.com")).thenReturn(user);
+        var authentication = new UsernamePasswordAuthenticationToken("user@example.com", null,
+                List.of(new SimpleGrantedAuthority("VIEWER")));
+
+        assertThat(controller.verifyToken(authentication).getData().get("roles"))
+                .isEqualTo(List.of("ADMIN"));
+    }
+
+    @Test
+    void verifyRejectsAnAccountThatWasDisabledWhileTheClientWasOpen() {
+        UserEntity user = new UserEntity();
+        user.setEnabled(false);
+        when(userService.getUserEntityByEmail("user@example.com")).thenReturn(user);
+        var authentication = new UsernamePasswordAuthenticationToken("user@example.com", null,
+                List.of(new SimpleGrantedAuthority("VIEWER")));
+        assertThatThrownBy(() -> controller.verifyToken(authentication))
+                .isInstanceOf(com.db.dbworld.core.exception.DbWorldException.class)
+                .hasMessage("Account is unavailable");
     }
 }

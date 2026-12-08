@@ -8,7 +8,7 @@ name: Deploy & Release
 #                (the source the in-app updater reads)
 #
 # Release number (Android): the `version` input, e.g. 3.1.0 (blank = auto-bump the patch of the
-# latest published release). versionCode is an auto UTC timestamp (always increasing).
+# latest published release). versionCode is the UTC timestamp in minutes.
 #
 # Every deploy job runs under the `production` Environment — add a required reviewer there to
 # gate every prod ship. Only the backend deploy uses the self-hosted runner on the Pi.
@@ -46,10 +46,9 @@ on:
       version:
         description: "Android release version, e.g. 3.1.0 (blank = auto-bump latest patch). Ignored for backend/frontend."
         required: false
-      mandatory:
-        description: "Android: force (mandatory) update?"
-        type: boolean
-        default: false
+      min_supported_code:
+        description: "Android: force-update installs below this versionCode (blank = optional update)"
+        required: false
       audience:
         description: "Android: who sees the update prompt — 'all' (everyone) or 'admin' (ADMIN/OWNER only, for admin-only changes)"
         type: choice
@@ -58,7 +57,7 @@ on:
           - admin
         default: all
       changelog:
-        description: "Android: release notes shown in the update dialog"
+        description: "Android: release notes for the update dialog (blank = generated from commits since the last release)"
         required: false
 
 # Least privilege by default: only android-release publishes a Release, so only that
@@ -120,6 +119,9 @@ jobs:
     needs: resolve-source
     if: ${{ github.event.inputs.frontend == 'true' || github.event.inputs.android == 'true' }}
     runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      native_fingerprint: ${{ steps.native.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,6 +131,10 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: db-world-frontend/package-lock.json
+      # Live web bundles install only on APKs built from the same native code and plugins.
+      - name: Compute native compatibility fingerprint
+        id: native
+        run: echo "fingerprint=$(node scripts/ci/native-fingerprint.cjs)" >> "$GITHUB_OUTPUT"
       - name: Build web bundle
         working-directory: db-world-frontend
         env:
@@ -158,15 +164,119 @@ jobs:
           # Public repo: anyone signed in can download artifacts. Only this run needs it.
           retention-days: 1
 
+  # Export only the public key for APK configuration. No repository code runs
+  # in this job while the keystore is present.
+  live-update-key:
+    name: Android · extract live update public key
+    needs: resolve-source
+    if: ${{ github.event.inputs.frontend == 'true' || github.event.inputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      public_key: ${{ steps.public-key.outputs.public_key }}
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Export RSA public key
+        id: public-key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$KS_B64" && test -n "$KS_PASS" && test -n "$KEY_ALIAS" || {
+            echo "::error::Android signing secrets are required for live updates."; exit 1;
+          }
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -f "$dir/key" "$dir/public.pem"; rmdir "$dir"' EXIT
+          printf '%s' "$KS_B64" | base64 -d > "$dir/key"
+          keytool -exportcert -rfc -keystore "$dir/key" -storepass:env KS_PASS -alias "$KEY_ALIAS" \
+            | openssl x509 -pubkey -noout > "$dir/public.pem"
+          openssl rsa -pubin -in "$dir/public.pem" -noout
+          PUBLIC_KEY="$(openssl pkey -pubin -in "$dir/public.pem" -outform DER | base64 -w0)"
+          echo "public_key=$PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+
+  live-update-sign:
+    name: Frontend · sign Android web bundle
+    needs: [frontend-build, live-update-key]
+    if: ${{ github.event.inputs.frontend == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+      - name: Sign bundle and compatibility metadata
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_PUBLIC_KEY: ${{ needs.live-update-key.outputs.public_key }}
+          NATIVE_FINGERPRINT: ${{ needs.frontend-build.outputs.native_fingerprint }}
+          REVISION: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          [[ "$NATIVE_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]] || {
+            echo "::error::The native compatibility fingerprint is missing."; exit 1;
+          }
+          test -n "$KS_B64" && test -n "$KS_PASS" && test -n "$KEY_ALIAS" && test -n "$KEY_PASS" || {
+            echo "::error::Android signing secrets are required."; exit 1;
+          }
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -f "$dir/key" "$dir/key.p12" "$dir/private.pem" "$dir/bundle.zip" "$dir/bundle.sig" "$dir/payload.json" "$dir/payload.sig"; rmdir "$dir"' EXIT
+          printf '%s' "$KS_B64" | base64 -d > "$dir/key"
+          keytool -importkeystore -noprompt -srckeystore "$dir/key" -srcstorepass:env KS_PASS \
+            -srcalias "$KEY_ALIAS" -srckeypass:env KEY_PASS \
+            -destkeystore "$dir/key.p12" -deststoretype PKCS12 -deststorepass:env KS_PASS \
+            -destkeypass:env KS_PASS
+          openssl pkcs12 -in "$dir/key.p12" -passin env:KS_PASS -nodes -nocerts -out "$dir/private.pem"
+          ACTUAL_PUBLIC_KEY="$(openssl pkey -in "$dir/private.pem" -pubout -outform DER | base64 -w0)"
+          test "$ACTUAL_PUBLIC_KEY" = "$EXPECTED_PUBLIC_KEY" || {
+            echo "::error::The bundle signer does not match the APK signer."; exit 1;
+          }
+          (cd dist && zip -qr "$dir/bundle.zip" .)
+          if (( $(stat -c '%s' "$dir/bundle.zip") > 26214400 )); then
+            echo "::error::Signed web bundle exceeds the Cloudflare static asset size limit."; exit 1
+          fi
+          HASH="$(sha256sum "$dir/bundle.zip" | cut -d' ' -f1)"
+          openssl dgst -sha256 -sign "$dir/private.pem" -out "$dir/bundle.sig" "$dir/bundle.zip"
+          export HASH
+          export BUNDLE_SIGNATURE="$(base64 -w0 "$dir/bundle.sig")"
+          export PAYLOAD_PATH="$dir/payload.json"
+          python3 -c 'import json,os; p={"format":1,"revision":int(os.environ["REVISION"]),"bundleId":os.environ["HASH"],"nativeFingerprint":os.environ["NATIVE_FINGERPRINT"],"signature":os.environ["BUNDLE_SIGNATURE"],"url":"https://db-world.in/android-updates/"+os.environ["HASH"]+".zip"}; open(os.environ["PAYLOAD_PATH"],"wb").write(json.dumps(p,separators=(",",":"),sort_keys=True).encode())'
+          openssl dgst -sha256 -sign "$dir/private.pem" -out "$dir/payload.sig" "$dir/payload.json"
+          mkdir -p live-update/android-updates
+          cp "$dir/bundle.zip" "live-update/android-updates/$HASH.zip"
+          export SIGNATURE_PATH="$dir/payload.sig"
+          python3 -c 'import base64,json,os; b=lambda p:base64.b64encode(open(p,"rb").read()).decode(); json.dump({"payload":b(os.environ["PAYLOAD_PATH"]),"signature":b(os.environ["SIGNATURE_PATH"])},open("live-update/android-updates/latest.json","w"),separators=(",",":"))'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: live-update-files
+          path: live-update
+          if-no-files-found: error
+          retention-days: 1
+
   # ── Frontend: deploy the bundle to Cloudflare Workers (static assets) ──────
   frontend-deploy:
     name: Frontend · deploy to Cloudflare
-    needs: [resolve-source, frontend-build, backend-deploy]
+    needs: [resolve-source, frontend-build, live-update-sign, backend-deploy]
     # Waits for the backend when it's ticked, so the new UI never goes live ahead of
     # the API it calls.
     if: >-
       ${{ always() && !cancelled() && github.event.inputs.frontend == 'true'
           && needs.frontend-build.result == 'success'
+          && needs.live-update-sign.result == 'success'
           && (github.event.inputs.backend != 'true' || needs.backend-deploy.result == 'success') }}
     # GitHub-hosted: a fresh workspace every run, so no stale dist/ to clear, and no
     # code from this public repo runs on the Pi for a frontend ship.
@@ -186,6 +296,10 @@ jobs:
         with:
           name: frontend-dist
           path: db-world-frontend/dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: live-update-files
+          path: db-world-frontend/dist
       - name: Deploy to Cloudflare Workers
         # TODO: pin to a full commit SHA (like softprops below) — this step holds the
         # Cloudflare deploy token. Look up the SHA for the v4 tag in cloudflare/wrangler-action.
@@ -201,15 +315,18 @@ jobs:
   # ── Android: compile in parallel; publishing below waits for deployments ──
   android-build:
     name: Android · build signed APK
-    needs: [resolve-source, frontend-build]
+    needs: [resolve-source, frontend-build, live-update-key]
     if: ${{ github.event.inputs.android == 'true' }}
     runs-on: ubuntu-latest
+    environment: production
     outputs:
       version: ${{ steps.ver.outputs.name }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-source.outputs.revision }}
+          # Full history + tags so a blank changelog can be generated from commits since the last release.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -218,32 +335,40 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Resolve version (name + code)
         id: ver
         env:
           REPO: ${{ github.repository }}
           IN_NAME: ${{ github.event.inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           NAME="$IN_NAME"
           # Blank version → auto-bump the patch of the latest published release (3.1.0 -> 3.1.1).
           if [ -z "$NAME" ]; then
             # --proto '=https' --proto-redir '=https' so -L can't be walked down to
             # plaintext http by a redirect; the resolved version drives the release tag.
-            LATEST=$(curl -fsSL --proto '=https' --proto-redir '=https' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-                     | grep -m1 '"tag_name"' | sed 's/.*: *"\(.*\)".*/\1/' || true)
-            LATEST="${LATEST#v}"
-            if [ -z "$LATEST" ]; then NAME="3.0.0"; else
-              NAME=$(echo "$LATEST" | awk -F. -v OFS=. '{ $NF = $NF + 1; print }')
+            if ! LATEST=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$REPO/releases/latest" | jq -er '.tag_name | strings'); then
+              echo "::error::Could not determine the latest release. Provide a version explicitly if this is the first release."
+              exit 1
             fi
+            LATEST="${LATEST#v}"
+            if [[ ! "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Latest release tag is not a numeric version; provide one explicitly."
+              exit 1
+            fi
+            NAME=$(echo "$LATEST" | awk -F. -v OFS=. '{ $NF = $NF + 1; print }')
           fi
           NAME="${NAME#v}"
           if [[ ! "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Android version must be a numeric major.minor.patch version."
             exit 1
           fi
-          # Minutes since the Unix epoch: monotonic + minute-granular AND stays inside Android's
+          # Minutes since the Unix epoch: minute-granular and stays inside Android's
           # signed-int versionCode (~29.7M now). The old yymmddHHmm was 10 digits (~2.6B) and
           # overflowed int → "For input string" build failure.
           CODE="$(( $(date -u +%s) / 60 ))"
@@ -258,8 +383,14 @@ jobs:
 
       - name: Install dependencies and sync shared web bundle
         working-directory: db-world-frontend
+        env:
+          LIVE_PUBLIC_KEY: ${{ needs.live-update-key.outputs.public_key }}
+          NATIVE_FINGERPRINT: ${{ needs.frontend-build.outputs.native_fingerprint }}
         run: |
           npm ci --no-audit --no-fund
+          test -n "$LIVE_PUBLIC_KEY" || { echo "::error::Live update public key is missing."; exit 1; }
+          [[ "$NATIVE_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Native fingerprint is missing."; exit 1; }
+          node -e 'const fs=require("fs"); const p="capacitor.config.json"; const c=JSON.parse(fs.readFileSync(p)); c.plugins.LiveUpdate.publicKey=`-----BEGIN PUBLIC KEY-----\n${process.env.LIVE_PUBLIC_KEY}\n-----END PUBLIC KEY-----`; c.plugins.AppUpdate={...c.plugins.AppUpdate, nativeFingerprint: process.env.NATIVE_FINGERPRINT}; fs.writeFileSync(p,JSON.stringify(c,null,2));'
           npx cap sync android
 
       - name: Inject google-services.json (Firebase / FCM)
@@ -281,13 +412,14 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KS_B64" ]; then
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "$KS_B64" | base64 -d > app/release.keystore
             printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$KS_PASS" "$KEY_ALIAS" "$KEY_PASS" > keystore.properties
             echo "Release signing configured."
           else
-            echo "No ANDROID_KEYSTORE_BASE64 — APK will be DEBUG-signed (not for public release)."
+            echo "::error::Android release signing secrets are incomplete."
+            exit 1
           fi
 
       - name: Assemble release APK
@@ -313,16 +445,30 @@ jobs:
         env:
           CODE: ${{ steps.ver.outputs.code }}
           NAME: ${{ steps.ver.outputs.name }}
-          MAND: ${{ github.event.inputs.mandatory }}
+          MIN_SUPPORTED: ${{ github.event.inputs.min_supported_code }}
           AUDIENCE: ${{ github.event.inputs.audience }}
           LOG: ${{ github.event.inputs.changelog }}
         run: |
-          [ -z "$MAND" ] && MAND=false
+          [ -z "$MIN_SUPPORTED" ] && MIN_SUPPORTED=0
           [ -z "$AUDIENCE" ] && AUDIENCE=all
+          if [ -z "$(printf '%s' "$LOG" | tr -d '[:space:]')" ]; then
+            PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+            RANGE="${PREV:+$PREV..}HEAD"
+            LOG=$(git log --no-merges --format='%s' -n 40 "$RANGE" \
+                  | sed -E 's/^[a-z]+(\([^)]*\))?!?: *//' | grep -v -i -E '^(bump|merge|wip)' \
+                  | awk 'NF && !seen[$0]++' | head -n 8 | sed 's/^/- /' || true)
+            [ -n "$LOG" ] || LOG="- Bug fixes and improvements"
+            echo "Generated changelog since ${PREV:-the first commit}:"; echo "$LOG"
+          fi
+          if [[ ! "$MIN_SUPPORTED" =~ ^(0|[1-9][0-9]*)$ ]] \
+              || (( ${#MIN_SUPPORTED} > 10 || MIN_SUPPORTED > CODE )); then
+            echo "::error::Minimum supported versionCode must be a non-negative integer no greater than the new versionCode."
+            exit 1
+          fi
           APK="https://github.com/${{ github.repository }}/releases/download/v${NAME}/db-world-${NAME}.apk"
-          jq -n --argjson code "$CODE" --arg name "$NAME" --argjson mandatory "$MAND" \
+          jq -n --argjson code "$CODE" --arg name "$NAME" --argjson floor "$MIN_SUPPORTED" \
                 --arg audience "$AUDIENCE" --arg apk "$APK" --arg changelog "$LOG" \
-             '{versionCode:$code, versionName:$name, mandatory:$mandatory, minSupportedCode:0, releaseAudience:$audience, apkUrl:$apk, changelog:$changelog}' \
+             '{versionCode:$code, versionName:$name, mandatory:false, minSupportedCode:$floor, releaseAudience:$audience, apkUrl:$apk, changelog:$changelog}' \
              > "$GITHUB_WORKSPACE/version.json"
           cat "$GITHUB_WORKSPACE/version.json"
 

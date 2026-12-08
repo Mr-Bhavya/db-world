@@ -10,6 +10,7 @@ import SheetDialog from '@shared/components/SheetDialog';
 export default function AppPromoDialog({
   open, dismissible = true, onClose, icon, title, subtitle, chip, benefits, body, note,
   progress = null, busy = false, primaryLabel, onPrimary, secondaryLabel, onSecondary,
+  primaryDisabled = false, progressLabel = 'Downloading update', showIndeterminate = false,
   dismissLongLabel, onDismissLong, dismissLongIcon = <AccessTimeRoundedIcon />,
   primaryIcon = <DownloadRoundedIcon />,
 }) {
@@ -29,13 +30,13 @@ export default function AppPromoDialog({
       onClose={(_event, reason) => {
         if (dismissible && !busy && reason !== 'backdropClick') onClose?.();
       }}
-      slotProps={{ backdrop: { sx: { bgcolor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)' } } }}
-      PaperProps={{ sx: {
+      slotProps={{ backdrop: { sx: (theme) => ({ bgcolor: 'rgba(0,0,0,0.55)', backdropFilter: `blur(${theme.spacing(0.5)})` }) } }}
+      PaperProps={{ sx: (theme) => ({
         bgcolor: T.bg, color: T.textPrimary, backgroundImage: 'none', border: `1px solid ${T.glassBorder}`,
-        borderRadius: 2, width: 'calc(100% - 32px)', maxWidth: 480, m: 2,
-        maxHeight: 'calc(100dvh - 32px)', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+        borderRadius: 2, width: `calc(100% - ${theme.spacing(4)})`, maxWidth: 480, m: 2,
+        maxHeight: `calc(100dvh - ${theme.spacing(4)})`, display: 'flex', flexDirection: 'column', overflow: 'hidden',
         letterSpacing: 0,
-      } }}
+      }) }}
     >
       <Stack direction="row" alignItems="center" gap={1.5} sx={{ px: { xs: 2, sm: 3 }, py: 2, borderBottom: `1px solid ${T.border}`, flexShrink: 0 }}>
         <Box sx={{ width: 48, height: 48, flexShrink: 0, borderRadius: 1.5, bgcolor: T.tealBg, color: T.teal,
@@ -62,9 +63,9 @@ export default function AppPromoDialog({
 
         {note && <Alert severity={note.tone === 'error' ? 'error' : note.tone === 'success' ? 'success' : 'warning'} sx={{ mt: 2, borderRadius: 1, overflowWrap: 'anywhere' }} role={note.tone === 'error' ? 'alert' : 'status'}>{note.text}</Alert>}
 
-        {(showProgress || busy) && <Box sx={{ mt: 2.5 }} role="status" aria-live="polite">
+        {(showProgress || busy || showIndeterminate) && <Box sx={{ mt: 2.5 }} role="status" aria-live="polite">
           <Stack direction="row" justifyContent="space-between" gap={1} mb={1}>
-            <Typography sx={{ color: T.textMuted, fontSize: '0.82rem' }}>{showProgress ? 'Downloading update' : 'Preparing update'}</Typography>
+            <Typography sx={{ color: T.textMuted, fontSize: '0.82rem' }}>{showProgress || showIndeterminate ? progressLabel : 'Preparing update'}</Typography>
             {showProgress && <Typography sx={{ fontSize: '0.82rem', fontWeight: 700 }}>{Math.round(percentage)}%</Typography>}
           </Stack>
           <LinearProgress aria-label="App update download" variant={showProgress ? 'determinate' : 'indeterminate'} value={percentage || 0}
@@ -74,8 +75,8 @@ export default function AppPromoDialog({
 
       <Box sx={{ px: { xs: 2, sm: 3 }, pt: 2, pb: 'max(16px, env(safe-area-inset-bottom))', borderTop: `1px solid ${T.border}`, flexShrink: 0 }}>
         <Stack direction={{ xs: 'column', sm: 'row-reverse' }} gap={1}>
-          <Button onClick={onPrimary} disabled={busy} variant="contained" disableElevation startIcon={primaryIcon}
-            sx={{ flex: 1, minHeight: 48, borderRadius: 1, textTransform: 'none', fontWeight: 750, bgcolor: T.teal, color: '#ffffff', '&:hover': { bgcolor: T.tealHover } }}>{primaryLabel}</Button>
+          <Button onClick={onPrimary} disabled={busy || primaryDisabled} variant="contained" disableElevation startIcon={primaryIcon}
+            sx={{ flex: 1, minHeight: 48, borderRadius: 1, textTransform: 'none', fontWeight: 750, bgcolor: T.actionPrimary, color: T.actionOnPrimary, '&:hover': { bgcolor: T.actionPrimaryHover } }}>{primaryLabel}</Button>
           {secondaryLabel && !busy && <Button onClick={onSecondary} sx={{ minHeight: 44, px: 2, color: T.textMuted, textTransform: 'none' }}>{secondaryLabel}</Button>}
         </Stack>
         {dismissLongLabel && onDismissLong && !busy && <Button onClick={onDismissLong} startIcon={dismissLongIcon} fullWidth

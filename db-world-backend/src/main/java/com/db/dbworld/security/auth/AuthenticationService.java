@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Log4j2
@@ -35,6 +36,7 @@ public class AuthenticationService {
 
     /** Ceiling on a user's concurrent live sessions — see {@link #enforceSessionCap}. */
     private static final int MAX_ACTIVE_SESSIONS = 10;
+    private static final Duration REFRESH_RETRY_WINDOW = Duration.ofSeconds(60);
 
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
@@ -89,32 +91,23 @@ public class AuthenticationService {
     /**
      * Exchanges a refresh token for a new access token AND a new refresh token.
      *
-     * <p>The presented row is spent and a successor is inserted into the same family, so a
-     * token is only ever valid once. That turns a stolen token into a detectable event: when
-     * a token that has already been spent comes back, either the thief or the legitimate user
-     * is replaying it, and we cannot tell which — so the whole family is revoked and the
-     * access tokens are invalidated. Both parties get signed out, which is the correct
-     * outcome, because the alternative leaves the attacker with a live session.
+     * <p>Locking serializes concurrent exchanges of the same token. For 60 seconds after spending
+     * it, a retry from the same client receives the existing live successor, never a new branch.
+     * The deadline never slides and the family's original expiry is preserved. Reuse outside
+     * that window still revokes sessions. A failed response can therefore be retried safely.
      */
-    @Transactional
+    @Transactional(noRollbackFor = BadCredentialsException.class)
     public AuthToken refreshToken(String refreshToken, SessionContext context) {
         log.debug("refreshToken called (token ref={})", tokenRef(refreshToken));
 
         UUID tokenId = parseToken(refreshToken);
-        Instant now = Instant.now();
-
         RefreshTokenEntity presented = refreshTokenRepository
-                .findByIdWithUser(tokenId)
+                .findForRotation(tokenId)
                 .orElseThrow(() -> {
                     log.warn("Refresh token rejected: unknown (token ref={})", tokenRef(refreshToken));
                     return new BadCredentialsException("Invalid or expired refresh token");
                 });
-
-        // Replay of a spent token — treat as a compromise, not a retry.
-        if (presented.getUsedAt() != null) {
-            handleReuse(presented);
-            throw new BadCredentialsException("Invalid or expired refresh token");
-        }
+        Instant now = Instant.now();
 
         if (presented.getRevokedAt() != null) {
             log.warn("Refresh token rejected: revoked ({}) for user [{}]",
@@ -140,30 +133,65 @@ public class AuthenticationService {
             throw new DisabledException("Account is scheduled for deletion");
         }
 
+        if (presented.getUsedAt() != null) {
+            RefreshTokenEntity recovered = recoverRetry(presented, context, now);
+            if (recovered != null) {
+                log.info("Recovered concurrent/retried refresh (family={})", presented.getFamilyId());
+                return refreshedTokens(recovered, now);
+            }
+            handleReuse(presented);
+            throw new BadCredentialsException("Invalid or expired refresh token");
+        }
+
         // Spend the presented token, then hand out its successor in the same family.
         presented.setUsedAt(now);
         presented.setLastUsed(now);
         presented.setRefreshCount((presented.getRefreshCount() == null ? 0 : presented.getRefreshCount()) + 1);
-        refreshTokenRepository.save(presented);
-
         RefreshTokenEntity successor = newToken(user, presented.getFamilyId(), context, presented);
         // The family keeps the original expiry: rotation must not let a session extend itself
         // indefinitely past the 30-day limit it was granted at sign-in.
         successor.setExpiry(presented.getExpiry());
         successor.setRefreshCount(presented.getRefreshCount());
         refreshTokenRepository.save(successor);
+        presented.setReplacedBy(successor.getId());
+        refreshTokenRepository.save(presented);
 
-        String newAccessToken = jwtService.generateToken(user);
         log.info("Session refreshed for user [{}] (family={}, refreshes={})",
                 user.getEmail(), presented.getFamilyId(), successor.getRefreshCount());
 
+        return refreshedTokens(successor, now);
+    }
+
+    private AuthToken refreshedTokens(RefreshTokenEntity token, Instant now) {
         return new AuthToken(
-                newAccessToken,
-                successor.getId().toString(),
-                successor.getFamilyId(),
-                Duration.between(now, successor.getExpiry()),
-                userMapper.toDto(user)
+                jwtService.generateToken(token.getUser()),
+                token.getId().toString(),
+                token.getFamilyId(),
+                Duration.between(now, token.getExpiry()),
+                userMapper.toDto(token.getUser())
         );
+    }
+
+    private RefreshTokenEntity recoverRetry(RefreshTokenEntity presented, SessionContext context, Instant now) {
+        if (!presented.getUsedAt().plus(REFRESH_RETRY_WINDOW).isAfter(now)) {
+            return null;
+        }
+        RefreshTokenEntity current = presented;
+        // Walk only forwards, locking in rotation order. Cap work even for a malformed chain.
+        for (int hops = 0; hops < 32 && current.getReplacedBy() != null; hops++) {
+            current = refreshTokenRepository.findForRotation(current.getReplacedBy()).orElse(null);
+            if (current == null || !presented.getFamilyId().equals(current.getFamilyId())
+                    || current.getRevokedAt() != null || current.getExpiry() == null
+                    || !current.getExpiry().isAfter(now)) {
+                return null;
+            }
+            if (current.getPlatform() != context.platform()
+                    || !Objects.equals(current.getUserAgent(), truncate(context.userAgent(), 512))) {
+                return null;
+            }
+            if (current.getUsedAt() == null) return current;
+        }
+        return null;
     }
 
     /**

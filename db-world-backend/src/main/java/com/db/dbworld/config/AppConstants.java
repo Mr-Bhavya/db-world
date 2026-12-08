@@ -82,6 +82,7 @@ public final class AppConstants {
             "/api/server/health/check",
             "/api/app/version",
             "/api/app/download",
+            "/api/app/live-rollout",
             "/api/cinema/admin/bootstrap",
             "/assets/**",
             "/icons/**",

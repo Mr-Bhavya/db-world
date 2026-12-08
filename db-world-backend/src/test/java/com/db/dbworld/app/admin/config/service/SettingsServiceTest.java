@@ -46,8 +46,8 @@ class SettingsServiceTest {
         // 44 as before + 6 IPO notification-hygiene knobs (gmp-notify-enabled, gmp-min-absolute,
         // cooldown-hours, max-per-day, digest-threshold, investorgain-fetch-budget)
         // + 2 scheduler run-history retention knobs + the MediaSync max-removal guard
-        // + 2 host health alert switches.
-        assertThat(after1).isEqualTo(72);
+        // + 2 host health alert switches + 2 live-bundle rollout knobs.
+        assertThat(after1).isEqualTo(74);
     }
 
     @Test

@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Device-token registration + broadcast entry point for push notifications. Registration upserts a
@@ -27,44 +28,67 @@ import java.util.Map;
 @Service
 public class PushService {
 
-    private static final String DEFAULT_IPO_TOPIC = "ipo-all";
-
     /** Topic reaching admin/owner devices only — for admin-facing alerts (new requests, ingestion). */
-    static final String ADMIN_TOPIC = "dbworld-admins";
+    static final String ADMIN_TOPIC = PushTopics.ADMIN_TOPIC;
 
     private final PushDeviceTokenRepository tokenRepo;
     private final PushSender sender;
     private final SettingsService settings;
     private final UserService userService;
+    private final PushTopics topics;
     private final Clock clock;
 
     @Autowired
     public PushService(PushDeviceTokenRepository tokenRepo, PushSender sender, SettingsService settings,
-                       UserService userService) {
-        this(tokenRepo, sender, settings, userService, Clock.systemUTC());
+                       UserService userService, PushTopics topics) {
+        this(tokenRepo, sender, settings, userService, topics, Clock.systemUTC());
     }
 
     PushService(PushDeviceTokenRepository tokenRepo, PushSender sender, SettingsService settings,
-                UserService userService, Clock clock) {
+                UserService userService, PushTopics topics, Clock clock) {
         this.tokenRepo = tokenRepo;
         this.sender = sender;
         this.settings = settings;
         this.userService = userService;
+        this.topics = topics;
         this.clock = clock;
     }
 
     /** Register (or refresh) a device token for a user and subscribe it to the broadcast topic. */
     @Transactional
     public void register(Long userId, String token, String platform) {
+        register(userId, token, platform, null);
+    }
+
+    /**
+     * Register (or refresh) a device token. {@code installId} ties the token to one app install so
+     * targeted pushes (update reminders) reach that device rather than every device of the user.
+     * An install keeps one token: when FCM rotates it, the old token is forgotten because it would
+     * only fail.
+     */
+    @Transactional
+    public void register(Long userId, String token, String platform, String installId) {
         if (token == null || token.isBlank()) {
             return;
         }
         String clean = token.trim();
+        String install = installId == null || installId.isBlank() ? null : installId.trim();
         Instant now = clock.instant();
+        if (install != null) {
+            List<String> rotated = tokenRepo.findByInstallId(install).stream()
+                    .map(PushDeviceTokenEntity::getToken)
+                    .filter(t -> !clean.equals(t))
+                    .toList();
+            if (!rotated.isEmpty()) {
+                topics.unsubscribeAll(rotated);
+                rotated.forEach(tokenRepo::deleteByToken);
+            }
+        }
         PushDeviceTokenEntity entity = tokenRepo.findByToken(clean).orElseGet(PushDeviceTokenEntity::new);
         entity.setUserId(userId);
         entity.setToken(clean);
         entity.setPlatform(platform);
+        entity.setInstallId(install);
         entity.setLastSeenAt(now);
         tokenRepo.save(entity);
         sender.subscribeToTopic(List.of(clean), topic());
@@ -103,10 +127,30 @@ public class PushService {
     /** Forget a device token (e.g. logout / permission revoked). */
     @Transactional
     public void unregister(String token) {
+        unregister(null, token);
+    }
+
+    /**
+     * Forget a device token and remove it from every topic. Deleting the row alone left the device
+     * subscribed at FCM, so it kept receiving broadcasts and admin alerts after logout. When
+     * {@code userId} is given, only that user's token (or an unknown one) is removed, so one
+     * account cannot silence another account's device.
+     */
+    @Transactional
+    public void unregister(Long userId, String token) {
         if (token == null || token.isBlank()) {
             return;
         }
-        tokenRepo.deleteByToken(token.trim());
+        String clean = token.trim();
+        Optional<PushDeviceTokenEntity> existing = tokenRepo.findByToken(clean);
+        if (userId != null && existing.isPresent() && !userId.equals(existing.get().getUserId())) {
+            log.info("Push unregister ignored: token belongs to another user");
+            return;
+        }
+        topics.unsubscribeAll(List.of(clean));
+        if (existing.isPresent()) {
+            tokenRepo.deleteByToken(clean);
+        }
     }
 
     /** Broadcast one notification to everyone (the shared topic), honouring the enable flag. Kept
@@ -156,9 +200,49 @@ public class PushService {
             if (tokens.isEmpty()) {
                 return;
             }
-            sender.sendToTokens(tokens, title, body, data == null ? Map.of() : data, channelId);
+            prune(sender.sendToTokens(tokens, title, body, data == null ? Map.of() : data, channelId));
         } catch (Exception e) {
             log.warn("User push '{}' failed for {} user(s): {}", title, userIds.size(), e.toString());
+        }
+    }
+
+    /**
+     * Deliver one notification to specific app installs, for example an update reminder that should
+     * reach the outdated phone and not the user's already-updated tablet.
+     *
+     * @return number of device tokens a push was attempted for
+     */
+    public int sendToInstalls(Collection<String> installIds, String title, String body,
+                              Map<String, String> data, String channelId) {
+        if (!settings.getBoolean(ConfigKeys.PUSH_ENABLED) || installIds == null || installIds.isEmpty()) {
+            return 0;
+        }
+        try {
+            List<String> tokens = tokenRepo.findByInstallIdIn(installIds).stream()
+                    .map(PushDeviceTokenEntity::getToken)
+                    .filter(t -> t != null && !t.isBlank())
+                    .distinct()
+                    .toList();
+            if (!tokens.isEmpty()) {
+                prune(sender.sendToTokens(tokens, title, body, data == null ? Map.of() : data, channelId));
+            }
+            return tokens.size();
+        } catch (Exception e) {
+            log.warn("Install push '{}' failed for {} install(s): {}", title, installIds.size(), e.toString());
+            return 0;
+        }
+    }
+
+    /** Drops tokens FCM reported as no longer registered (app uninstalled or data cleared). */
+    private void prune(List<String> deadTokens) {
+        if (deadTokens == null || deadTokens.isEmpty()) {
+            return;
+        }
+        try {
+            deadTokens.forEach(tokenRepo::deleteByToken);
+            log.info("Removed {} unregistered push token(s)", deadTokens.size());
+        } catch (Exception e) {
+            log.warn("Could not remove unregistered push tokens: {}", e.toString());
         }
     }
 
@@ -174,7 +258,6 @@ public class PushService {
 
     /** The configured broadcast topic, falling back to the built-in default when blank/unset. */
     public String topic() {
-        String configured = settings.getString(ConfigKeys.PUSH_IPO_TOPIC);
-        return (configured == null || configured.isBlank()) ? DEFAULT_IPO_TOPIC : configured.trim();
+        return topics.broadcastTopic();
     }
 }

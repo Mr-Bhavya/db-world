@@ -12,9 +12,8 @@ public record JwtProperties(
         String privateKeyPath,
         Duration accessTokenTtl,
         Duration refreshTokenTtl,
-        // Refresh-cookie attributes. Defaults (Secure + SameSite=None) make the cookie
-        // flow from any WebView/SPA origin over HTTPS; the local profile overrides these
-        // to Secure=false / SameSite=Lax so it still works on a plain-http dev server.
+        // Web and API share a site. Native clients use the secure-storage token header.
+        // The local profile overrides Secure for plain-http development.
         Boolean refreshCookieSecure,
         String refreshCookieSameSite
 ) {
@@ -24,6 +23,6 @@ public record JwtProperties(
 
     public String cookieSameSite() {
         return (refreshCookieSameSite == null || refreshCookieSameSite.isBlank())
-                ? "None" : refreshCookieSameSite; // default None
+                ? "Lax" : refreshCookieSameSite;
     }
 }

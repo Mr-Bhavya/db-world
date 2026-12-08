@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { adminAudienceDecision } from '@shared/components/AppUpdateGate';
+import { adminAudienceDecision, isUpdateRequired } from './AppUpdateGate';
+
+describe('isUpdateRequired', () => {
+  it('requires an update only below a valid compatibility floor', () => {
+    expect(isUpdateRequired(10, 11)).toBe(true);
+    expect(isUpdateRequired(11, 11)).toBe(false);
+    expect(isUpdateRequired(12, 11)).toBe(false);
+  });
+
+  it('does not block when either version is missing or invalid', () => {
+    expect(isUpdateRequired(0, 11)).toBe(false);
+    expect(isUpdateRequired(10, undefined)).toBe(false);
+    expect(isUpdateRequired(10, '11')).toBe(false);
+  });
+});
 
 /**
  * Who sees an admin-audience release, and — the part that actually broke — when the answer is

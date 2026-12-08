@@ -94,7 +94,7 @@ class AuthenticationServiceRotationTest {
     }
 
     private void present(RefreshTokenEntity token) {
-        when(refreshTokenRepository.findByIdWithUser(token.getId())).thenReturn(Optional.of(token));
+        when(refreshTokenRepository.findForRotation(token.getId())).thenReturn(Optional.of(token));
     }
 
     @Test
@@ -108,12 +108,13 @@ class AuthenticationServiceRotationTest {
 
         ArgumentCaptor<RefreshTokenEntity> saved = ArgumentCaptor.forClass(RefreshTokenEntity.class);
         verify(refreshTokenRepository, times(2)).save(saved.capture());
-        RefreshTokenEntity successor = saved.getAllValues().getLast();
+        RefreshTokenEntity successor = saved.getAllValues().getFirst();
 
         assertThat(successor.getFamilyId()).isEqualTo(familyId);
         assertThat(successor.getId()).isNotEqualTo(presented.getId());
         assertThat(result.familyId()).isEqualTo(familyId);
         assertThat(result.accessToken()).isEqualTo("new-access-token");
+        assertThat(presented.getReplacedBy()).isEqualTo(successor.getId());
     }
 
     /** Rotation must not let a session renew itself past the 30 days it was granted. */
@@ -127,7 +128,7 @@ class AuthenticationServiceRotationTest {
 
         ArgumentCaptor<RefreshTokenEntity> saved = ArgumentCaptor.forClass(RefreshTokenEntity.class);
         verify(refreshTokenRepository, times(2)).save(saved.capture());
-        assertThat(saved.getAllValues().getLast().getExpiry()).isEqualTo(originalExpiry);
+        assertThat(saved.getAllValues().getFirst().getExpiry()).isEqualTo(originalExpiry);
     }
 
     /**
@@ -137,7 +138,7 @@ class AuthenticationServiceRotationTest {
     @Test
     void replayingASpentTokenRevokesEverythingAndFails() {
         RefreshTokenEntity spent = liveToken();
-        spent.setUsedAt(Instant.now().minusSeconds(60));
+        spent.setUsedAt(Instant.now().minusSeconds(61));
         present(spent);
 
         assertThatThrownBy(() -> service.refreshToken(spent.getId().toString(), CONTEXT))
@@ -150,6 +151,7 @@ class AuthenticationServiceRotationTest {
     void revokedTokenIsRejectedWithoutTriggeringReuseHandling() {
         RefreshTokenEntity revoked = liveToken();
         revoked.revoke(RevokeReason.LOGOUT, Instant.now());
+        revoked.setUsedAt(Instant.now());
         present(revoked);
 
         assertThatThrownBy(() -> service.refreshToken(revoked.getId().toString(), CONTEXT))
@@ -193,7 +195,7 @@ class AuthenticationServiceRotationTest {
     @Test
     void unknownTokenIsRejected() {
         UUID unknown = UUID.randomUUID();
-        when(refreshTokenRepository.findByIdWithUser(unknown)).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findForRotation(unknown)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.refreshToken(unknown.toString(), CONTEXT))
                 .isInstanceOf(BadCredentialsException.class);
@@ -216,7 +218,7 @@ class AuthenticationServiceRotationTest {
 
         ArgumentCaptor<RefreshTokenEntity> saved = ArgumentCaptor.forClass(RefreshTokenEntity.class);
         verify(refreshTokenRepository, times(2)).save(saved.capture());
-        RefreshTokenEntity successor = saved.getAllValues().getLast();
+        RefreshTokenEntity successor = saved.getAllValues().getFirst();
 
         assertThat(successor.getUserAgent()).isEqualTo("Chrome");
         assertThat(successor.getIpAddress()).isEqualTo("1.2.3.4");
@@ -225,11 +227,79 @@ class AuthenticationServiceRotationTest {
     @Test
     void logoutRevokesTheWholeFamilyNotJustThePresentedToken() {
         RefreshTokenEntity token = liveToken();
-        present(token);
+        when(refreshTokenRepository.findByIdWithUser(token.getId())).thenReturn(Optional.of(token));
 
         service.revokeRefreshToken(token.getId().toString());
 
         verify(refreshTokenRepository).revokeFamily(eq(familyId), eq(RevokeReason.LOGOUT), any());
+    }
+
+    @Test
+    void lostResponseRetryReturnsTheExistingSuccessorWithoutRotatingAgain() {
+        RefreshTokenEntity original = liveToken();
+        // The app may have upgraded since sign-in; match the client that rotated, not signed in.
+        present(original);
+        AuthToken first = service.refreshToken(original.getId().toString(), CONTEXT);
+        ArgumentCaptor<RefreshTokenEntity> saved = ArgumentCaptor.forClass(RefreshTokenEntity.class);
+        verify(refreshTokenRepository, times(2)).save(saved.capture());
+        present(saved.getAllValues().getFirst());
+        clearInvocations(refreshTokenRepository);
+
+        AuthToken retry = service.refreshToken(original.getId().toString(), CONTEXT);
+
+        assertThat(retry.refreshToken()).isEqualTo(first.refreshToken());
+        verify(refreshTokenRepository, never()).save(any());
+        verifyNoInteractions(sessionRevocationService);
+    }
+
+    @Test
+    void retryFollowsRotationsButDoesNotSlideTheOriginalGraceWindow() {
+        RefreshTokenEntity original = liveToken();
+        original.setPlatform(CONTEXT.platform());
+        original.setUserAgent(CONTEXT.userAgent());
+        original.setUsedAt(Instant.now().minusSeconds(10));
+        RefreshTokenEntity intermediate = liveToken();
+        intermediate.setPlatform(CONTEXT.platform());
+        intermediate.setUserAgent(CONTEXT.userAgent());
+        intermediate.setUsedAt(Instant.now());
+        RefreshTokenEntity latest = liveToken();
+        latest.setPlatform(CONTEXT.platform());
+        latest.setUserAgent(CONTEXT.userAgent());
+        original.setReplacedBy(intermediate.getId());
+        intermediate.setReplacedBy(latest.getId());
+        present(original);
+        present(intermediate);
+        present(latest);
+
+        assertThat(service.refreshToken(original.getId().toString(), CONTEXT).refreshToken())
+                .isEqualTo(latest.getId().toString());
+        original.setUsedAt(Instant.now().minusSeconds(61));
+        assertThatThrownBy(() -> service.refreshToken(original.getId().toString(), CONTEXT))
+                .isInstanceOf(BadCredentialsException.class);
+        verify(sessionRevocationService).revokeAll(42L, RevokeReason.REUSE_DETECTED, null);
+    }
+
+    @Test
+    void retryCannotRecoverARevokedSuccessorOrADifferentClient() {
+        RefreshTokenEntity original = liveToken();
+        original.setPlatform(CONTEXT.platform());
+        original.setUserAgent(CONTEXT.userAgent());
+        original.setUsedAt(Instant.now());
+        RefreshTokenEntity successor = liveToken();
+        successor.revoke(RevokeReason.LOGOUT, Instant.now());
+        original.setReplacedBy(successor.getId());
+        present(original);
+        present(successor);
+
+        assertThatThrownBy(() -> service.refreshToken(original.getId().toString(), CONTEXT))
+                .isInstanceOf(BadCredentialsException.class);
+        successor.setRevokedAt(null);
+        successor.setPlatform(CONTEXT.platform());
+        successor.setUserAgent(CONTEXT.userAgent());
+        assertThatThrownBy(() -> service.refreshToken(original.getId().toString(),
+                new SessionContext(ClientPlatform.WEB, "other browser", CONTEXT.ipAddress())))
+                .isInstanceOf(BadCredentialsException.class);
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test

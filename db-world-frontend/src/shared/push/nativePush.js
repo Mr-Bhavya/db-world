@@ -29,6 +29,7 @@ export const PUSH_CHANNELS = [
   { id: 'cinema',          name: 'New content',     description: 'New movies & series added to the catalog',      importance: 3 },
   { id: 'admin',           name: 'Admin',           description: 'New requests & media ingestion status',         importance: 4 },
   { id: 'request-updates', name: 'Request updates', description: 'When your requests are fulfilled or dismissed', importance: 3 },
+  { id: 'app-updates',     name: 'App updates',     description: 'New versions of DB World',                      importance: 3 },
 ];
 
 /** Create/refresh the notification channels (Android). Safe to call repeatedly; no-op on web/iOS. */

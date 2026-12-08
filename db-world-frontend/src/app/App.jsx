@@ -34,7 +34,9 @@ import NotifyProvider from '@shared/notify/NotifyProvider';
 import { RequireAuthProvider } from '@features/auth/useRequireAuth';
 import DbWorldDownload from '@platform/android/DbWorldDownload';
 import { useDownloadEventReporter } from '@features/cinema/download-queue/useDownloadEventReporter';
-import AppUpdateGate from '@shared/components/AppUpdateGate';
+import AppUpdateGate from '@shared/appupdate/AppUpdateGate';
+import PushBootstrap from '@shared/push/PushBootstrap';
+import DeviceCheckInBootstrap from '@shared/device/DeviceCheckInBootstrap';
 import InstallAppPrompt from '@shared/components/InstallAppPrompt';
 import PermissionOnboardingGate, { PERMISSIONS_ONBOARDED_KEY } from '@shared/components/PermissionOnboardingGate';
 import BiometricGate from '@features/auth/BiometricGate';
@@ -464,6 +466,8 @@ const ThemedApp = () => {
             <AppLockGate />
             <BackButtonHandler />
             <AppUpdateGate />
+            <PushBootstrap />
+            <DeviceCheckInBootstrap />
             <InstallAppPrompt />
             <PermissionOnboardingGate />
             <BiometricEnrollPrompt />

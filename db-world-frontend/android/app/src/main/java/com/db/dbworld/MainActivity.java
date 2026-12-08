@@ -10,6 +10,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 
 import com.db.dbworld.appupdate.AppUpdatePlugin;
+import com.db.dbworld.appupdate.LiveUpdateRecovery;
 import com.db.dbworld.download.DbWorldDownloadPlugin;
 import com.db.dbworld.player.HybridPlayerPlugin;
 import com.db.dbworld.player.NativePlayerPlugin;
@@ -23,6 +24,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        LiveUpdateRecovery.onStart(this);
         registerPlugin(DbWorldDownloadPlugin.class);
         registerPlugin(HybridPlayerPlugin.class);
         registerPlugin(AppUpdatePlugin.class);

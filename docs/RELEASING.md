@@ -1,132 +1,135 @@
-# Releasing & Deploying DB World
+# Releasing and deploying DB World
 
-How code goes from a branch to a running deployment and an auto-updating Android app. All
-automation lives in [`.github/workflows/`](../.github/workflows/). The model is deliberately two
-verbs:
+All automation lives in [`.github/workflows/`](../.github/workflows/). There are two manual
+workflows:
 
-- **Build** — make artifacts (WAR / web bundle / debug APK). **Never** deploys or publishes.
-- **Deploy & Release** — build **and ship**: WAR + web to the Pi, and the signed APK to a GitHub
-  Release. Manual only.
+- **Build** makes artifacts (backend WAR, web bundle, debug APK) and uploads them to the run. It
+  never deploys or publishes.
+- **Deploy & Release** builds and ships the selected components.
 
-Everything is built on GitHub cloud runners; the Pi only receives deployments.
+| Component | Where it goes |
+|-----------|---------------|
+| Backend | arm64 container image pushed to GHCR, then run on the Pi with `dbworld-compose deploy app <tag>` (self-hosted runner) |
+| Frontend | Cloudflare Workers static assets (`db-world-frontend/wrangler.jsonc`), plus a signed live-update bundle for the Android app |
+| Android | Signed APK and `version.json` published as GitHub Release `v<version>` |
 
 ## Branches
-- **feature branches** → merged into **`development`** (integration).
-- **`development`** → promoted to **`main`** via Pull Request. `main` is the default, **protected**
-  branch (direct pushes rejected — PR required).
-- If your `gh`/CLI account is an **Enterprise Managed User**, GitHub blocks it from opening PRs on a
-  personal repo — open the `development → main` PR from your **personal** account in the web UI:
+
+- Feature branches merge into **`development`**.
+- `development` is promoted to the protected **`main`** branch by pull request.
+- An Enterprise Managed User account cannot open pull requests on a personal repository. Open the
+  `development` to `main` pull request from your personal account:
   `https://github.com/Mr-Bhavya/db-world/compare/main...development`.
-
-## Workflows
-
-| Workflow | Runs on | Trigger | What it does |
-|----------|---------|---------|--------------|
-| **CI** | cloud | PR to `development`/`main` + push to `main` | Lint frontend + compile backend (checks only) |
-| **Build** | cloud | manual | Build the selected artifact(s) and upload as **workflow artifacts** — no deploy, no publish |
-| **Deploy & Release** | cloud **+ Pi** | manual | Build **and ship** the selected component |
-
-Both **Build** and **Deploy & Release** take:
-- **`backend` / `frontend` / `android`** — checkboxes; tick any combination (all three = "everything").
-- **`ref`** — a branch, tag (e.g. `v3.0.3`) or commit SHA to build. Blank = the ref you launched
-  from. This is how you build/ship a **specific version** and how you **roll back** (see below).
-
-**Deploy & Release** also takes (Android only): **`version`** (e.g. `3.1.0`), **`mandatory`**
-(force-update flag), **`changelog`** (shown in the update dialog).
 
 ## Ship a change
 
-1. **Promote to `main`** — merge `development → main` via PR (main is protected).
-2. **Actions ▸ Deploy & Release ▸ Run workflow**, tick the components you want:
-   - **backend** → by default builds/pushes the arm64 container image and deploys it through
-     `dbworld-compose deploy app`. Select **backend_runtime=war** only for a Pi using the legacy
-     WAR service (`dbworldctl update`). Both deployment commands must return successfully only
-     after their health check has passed.
-   - **frontend** → builds the web bundle → deploys under `/var/www/dbworld` (timestamped release
-     folder + `current` symlink; keeps the last 5).
-   - **android** → builds the signed APK + `version.json` → publishes GitHub Release `v<version>`.
-     The installed app self-updates on next launch (`/api/app/version` → `version.json` → if
-     `versionCode` > installed, downloads `/api/app/download` → 302 → GitHub APK).
-   - Tick all three to ship everything in one run.
-3. *(Optional)* Run **Build** first to sanity-check the artifacts (or grab a debug APK) without
-   shipping anything.
+1. Merge `development` into `main`.
+2. **Actions > Deploy & Release > Run workflow** and tick what to ship. Every other field can stay
+   blank:
 
-## Release Ordering And Build Reuse
+| Input | Default when blank | When to set it |
+|-------|--------------------|----------------|
+| `backend` / `frontend` / `android` | frontend only | Tick any combination |
+| `ytdlp_latest` | Dockerfile pin | YouTube downloads broke and need the newest yt-dlp |
+| `ref` | the branch you launched from | Ship or roll back to a tag, branch or SHA |
+| `version` | latest release patch + 1 (`3.1.0` to `3.1.1`) | A minor or major release |
+| `min_supported_code` | `0`, so the update stays optional | Force installs below a versionCode to update |
+| `audience` | `all` | `admin` limits the prompt to ADMIN and OWNER users |
+| `changelog` | up to 8 commit subjects since the previous `v*` tag | Hand-written release notes |
 
-Deploy & Release resolves the selected branch/tag to one immutable commit before any build.
-That commit is used by the backend, web bundle, Android build and release tag. The production
-web bundle is built once, cached npm downloads speed up dependency installation, and the same
-`frontend-dist` artifact feeds both web deployment and Capacitor sync.
+For the first Android release, or if the latest release cannot be read, provide `version` explicitly.
+The workflow fails rather than guessing a version when the GitHub API is unavailable.
 
-Backend and web builds can run concurrently. Android compilation can also run while the backend
-deploys, but compilation only uploads a private workflow artifact; it does not publish an app update.
+Values that are always automatic:
 
-When backend deployment is selected, frontend deployment waits for the selected WAR/container
-deployment to succeed. Android publication waits for the APK build and every selected deployment
-to succeed, including production environment approvals. Failure, cancellation or an unexpected
-skip blocks publication. Only the final publish job has permission to write a GitHub Release.
+- **versionCode**: minutes since the Unix epoch. Two Android builds started in the same minute
+  receive the same code, so allow at least a minute between release runs.
+- **Live-update revision**: the workflow run number.
+- **Native compatibility**: a fingerprint of the Android project and Capacitor plugin versions
+  (see [Android updates](#android-updates)).
 
-An Android-only run intentionally does not redeploy the backend. For an APK that depends on a new
-backend API, select backend and Android together in the same run. This gate cannot prove the status
-of a deployment started separately through another workflow or Jenkins. The Pi's external
-`dbworld-compose`/`dbworldctl` commands remain responsible for waiting on health and reporting errors.
+Run **Build** first if you want artifacts or a debug APK without shipping anything.
 
-Run the local ordering regression check after installing frontend dependencies:
+## Release ordering
+
+Deploy & Release resolves `ref` to one commit, and every job builds that commit. The web bundle is
+built once; the same `frontend-dist` artifact feeds the Cloudflare deployment, the signed live
+bundle and the APK.
+
+- Frontend deployment waits for a selected backend deployment.
+- Android publication waits for the APK build and every selected deployment, including production
+  environment approvals. A failed, cancelled or unexpectedly skipped prerequisite blocks it.
+- Only the publish job has `contents: write`.
+- An Android-only run does not redeploy the backend. Select backend and Android together when the
+  APK needs a new API.
+
+Check the ordering rules locally after installing frontend dependencies (CI runs the same check):
 
 ```bash
 node scripts/ci/check-release-workflow.cjs
 ```
 
-The same check runs in CI and covers runtime choices, component selections, deployment failures,
-cancellation, artifact reuse and commit pinning.
+## Android updates
 
-## Versioning (the release number)
-- **`versionName`** (human, e.g. `3.1.0`) — the **`version`** input on *Deploy & Release ▸ Android*.
-  Leave it blank → **auto-bumps the patch** of the latest published release (`3.1.0 → 3.1.1`).
-- **`versionCode`** (Android's internal upgrade counter — must always increase) — auto: **minutes
-  since the Unix epoch** (~29.7M today). Monotonic, minute-granular, and safely inside Android's
-  signed-`int` range. No manual bumping. (An earlier `yymmddHHmm` scheme was dropped — 10 digits
-  overflowed `int` and failed the build.)
-- The Release is tagged **`v<versionName>`** and carries the APK + a `version.json`
-  (`versionCode` / `versionName` / `apkUrl` / `mandatory` / `changelog`) — the source the in-app
-  updater reads.
-- The APK is signed with the `ANDROID_*` keystore secrets. It **must be the same keystore** that
-  signed installed apps, or Android refuses the update.
+The app has two update paths.
 
-## Build or ship a *specific* version
-Set the **`ref`** input to a tag/SHA (e.g. `v3.0.3`) on **Build** or **Deploy & Release**. The
-workflow *logic* always comes from the default branch, but the *code it checks out* is your `ref` —
-so you build old code with the current pipeline. For an Android republish, also set `version`.
+**Live web bundle (no reinstall).** Every frontend deployment signs the web bundle with the Android
+release key and publishes it to `https://db-world.in/android-updates/`. The app checks the manifest
+at startup and when it returns to the foreground, downloads the bundle in the background and applies
+it on the next launch. It never swaps the UI during an active session. If the new bundle fails to
+start, the app returns to the web assets packaged in the APK and blocks that bundle.
+
+A bundle is installed only on an APK with the same **native fingerprint**: a SHA-256 of the tracked
+Android project files (excluding generated assets and tests), Capacitor configuration and locked
+versions of direct Capacitor dependencies. `scripts/ci/native-fingerprint.cjs` computes it once per
+run; the signed manifest and APK config both receive the same value. A fingerprint change requires
+a matching APK before later web bundles can be installed. This check is conservative, not proof
+that a web bundle is compatible: changes to native services or APIs outside these inputs still
+require review and device testing. No version range has to be entered by hand.
+
+Existing installs need one normal APK update before they can receive live bundles.
+
+**APK update.** The update prompt asks before downloading. Android's download service continues the
+transfer in the background. The app checks the package name, versionCode and signing certificate
+before opening the installer, and Android verifies the APK again during installation. The user
+confirms the install and may need to allow the app to install packages. Updates are required only for
+installs below `min_supported_code`.
+
+The bundle-signing jobs never check out repository code and never publish the private key. Anyone who
+holds the Android keystore can publish executable app code, so protect the `production` environment
+and its secrets.
 
 ## Rollback
-- **Backend / Frontend** — *Deploy & Release* with the component ticked + **`ref` = the last-good
-  tag/SHA** → rebuilds and redeploys that version.
-- **Frontend, instantly (no rebuild)** — the Pi keeps the last 5 web releases. Repoint the symlink
-  over SSH:
-  ```bash
-  ln -sfn /var/www/dbworld/releases/<previous-timestamp> /var/www/dbworld/current
-  ```
-- **Android** — devices that already updated can't be "un-updated"; roll **forward** by publishing a
-  higher `version` with the fix. (You can also delete/mark the bad GitHub Release so new installs
-  don't pick it up.)
 
-## Why CI runs on the PR *and* again after merge
-- **On the PR** (`pull_request`) — the **gate**: it validates the *merge result* and blocks a red PR
-  from landing.
-- **On push to `main`** (post-merge) — confirms `main` is actually green after the merge applied;
-  catches drift when `main` advanced between the PR check and the merge (another PR landed in the
-  gap). It's intentional belt-and-suspenders. If you'd rather have a single run, drop the
-  `push: [main]` trigger in `ci.yml` and rely on the PR check.
+- **Backend**: run Deploy & Release with `ref` set to the last good tag or SHA, or run
+  `sudo dbworld-compose rollback app` on the Pi.
+- **Frontend and live bundle**: run Deploy & Release with frontend ticked and `ref` set to the last
+  good tag or SHA. This publishes a new signed revision of the old code, so devices accept it. To roll
+  back only the website, `npx wrangler rollback` in `db-world-frontend` also works.
+- **Android APK**: installed APKs cannot be downgraded. Publish a higher `version` with the fix and
+  delete the bad GitHub Release so new installs skip it.
 
-## Prerequisites (one-time)
-- **Secrets** (repo → Settings → Secrets → Actions): `FRONTEND_ENV_PRODUCTION` (web env incl.
-  `VITE_FIREBASE_*`), `GOOGLE_SERVICES_JSON_BASE64` (Android FCM config), `ANDROID_KEYSTORE_BASE64`,
-  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
-- **Self-hosted runner** on the Pi, running as a service; its user has NOPASSWD sudo for
-  `/usr/local/bin/dbworldctl`, write access to `/var/www/dbworld`, and `curl` + `unzip`.
-- A **`production`** Environment (optionally with a required reviewer) gates the Pi deploy jobs.
-- The Pi needs outbound access to `github.com` / `api.github.com`.
+## Prerequisites
 
-## Relationship to Jenkins
-This overlaps the Jenkins pipeline (`db-world-config/server_config/Jenkinsfile`). Use **one** deploy
-path — the GitHub Actions flow here — not both.
+Add these secrets to the `production` environment:
+
+- `FRONTEND_ENV_PRODUCTION`: web environment, including `VITE_FIREBASE_*`
+- `CLOUDFLARE_API_TOKEN` (Account > Workers Scripts: Edit) and `CLOUDFLARE_ACCOUNT_ID`
+- `GOOGLE_SERVICES_JSON_BASE64`: Android FCM config
+- `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+  Always use the keystore that signed the installed apps, or Android rejects the update.
+
+The Pi needs a self-hosted runner service whose sudo rule allows exactly
+`/usr/local/bin/dbworld-compose deploy app <tag>` (`sudoers.d/dbworld-deploy` in `db-world-config`),
+and outbound access to GitHub and GHCR. Add a required reviewer to the `production` environment to
+gate every production ship.
+
+## Why CI runs on the pull request and after merge
+
+The pull request run blocks a red change from landing. The run on `main` confirms the merged result is
+still green if `main` moved between the check and the merge.
+
+## Jenkins
+
+The Jenkins pipeline in `db-world-config/server_config/Jenkinsfile` overlaps this flow. Use one
+production deploy path, not both.

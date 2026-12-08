@@ -37,7 +37,7 @@ class PushServiceTest {
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private PushService service() {
-        return new PushService(tokenRepo, sender, settings, userService, clock);
+        return new PushService(tokenRepo, sender, settings, userService, new PushTopics(sender, settings), clock);
     }
 
     @Test
@@ -64,9 +64,65 @@ class PushServiceTest {
     }
 
     @Test
-    void unregister_deletesByToken() {
-        service().unregister("tok-1");
+    void register_withInstallId_forgetsTheInstallsRotatedToken() {
+        when(settings.getString(ConfigKeys.PUSH_IPO_TOPIC)).thenReturn("ipo-all");
+        when(tokenRepo.findByInstallId("inst-1")).thenReturn(List.of(token(7L, "old-tok"), token(7L, "new-tok")));
+        when(tokenRepo.findByToken("new-tok")).thenReturn(Optional.empty());
+
+        service().register(7L, "new-tok", "android", "inst-1");
+
+        verify(sender).unsubscribeFromTopic(List.of("old-tok"), "ipo-all");
+        verify(sender).unsubscribeFromTopic(List.of("old-tok"), PushService.ADMIN_TOPIC);
+        verify(tokenRepo).deleteByToken("old-tok");
+        verify(tokenRepo, never()).deleteByToken("new-tok");
+        ArgumentCaptor<PushDeviceTokenEntity> captor = ArgumentCaptor.forClass(PushDeviceTokenEntity.class);
+        verify(tokenRepo).save(captor.capture());
+        assertThat(captor.getValue().getInstallId()).isEqualTo("inst-1");
+    }
+
+    @Test
+    void unregister_ownToken_unsubscribesTopicsThenDeletes() {
+        when(settings.getString(ConfigKeys.PUSH_IPO_TOPIC)).thenReturn("ipo-all");
+        when(tokenRepo.findByToken("tok-1")).thenReturn(Optional.of(token(7L, "tok-1")));
+
+        service().unregister(7L, "tok-1");
+
+        verify(sender).unsubscribeFromTopic(List.of("tok-1"), "ipo-all");
+        verify(sender).unsubscribeFromTopic(List.of("tok-1"), PushService.ADMIN_TOPIC);
         verify(tokenRepo).deleteByToken("tok-1");
+    }
+
+    @Test
+    void unregister_otherUsersToken_isIgnored() {
+        when(tokenRepo.findByToken("tok-1")).thenReturn(Optional.of(token(8L, "tok-1")));
+
+        service().unregister(7L, "tok-1");
+
+        verify(tokenRepo, never()).deleteByToken(any());
+        verify(sender, never()).unsubscribeFromTopic(any(), any());
+    }
+
+    @Test
+    void sendToUsers_prunesTokensFcmReportsAsUnregistered() {
+        when(settings.getBoolean(ConfigKeys.PUSH_ENABLED)).thenReturn(true);
+        when(tokenRepo.findByUserIdIn(List.of(1L))).thenReturn(List.of(token(1L, "dead"), token(1L, "live")));
+        when(sender.sendToTokens(any(), any(), any(), any(), any())).thenReturn(List.of("dead"));
+
+        service().sendToUsers(List.of(1L), "T", "B", Map.of(), "request-updates");
+
+        verify(tokenRepo).deleteByToken("dead");
+        verify(tokenRepo, never()).deleteByToken("live");
+    }
+
+    @Test
+    void sendToInstalls_targetsOnlyTokensOfThoseInstalls() {
+        when(settings.getBoolean(ConfigKeys.PUSH_ENABLED)).thenReturn(true);
+        when(tokenRepo.findByInstallIdIn(List.of("inst-1"))).thenReturn(List.of(token(1L, "tok-a")));
+
+        int sent = service().sendToInstalls(List.of("inst-1"), "T", "B", Map.of(), "app-update");
+
+        assertThat(sent).isEqualTo(1);
+        verify(sender).sendToTokens(List.of("tok-a"), "T", "B", Map.of(), "app-update");
     }
 
     @Test

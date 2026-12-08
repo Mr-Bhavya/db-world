@@ -20,7 +20,10 @@ import java.time.Instant;
 @AllArgsConstructor
 @Table(name = "push_device_token", schema = "db_world",
     uniqueConstraints = @UniqueConstraint(name = "uk_push_device_token", columnNames = "token"),
-    indexes = @Index(name = "idx_push_device_user", columnList = "user_id"))
+    indexes = {
+        @Index(name = "idx_push_device_user", columnList = "user_id"),
+        @Index(name = "idx_push_device_install", columnList = "install_id")
+    })
 public class PushDeviceTokenEntity {
 
     @Id
@@ -37,6 +40,10 @@ public class PushDeviceTokenEntity {
     /** "web" | "android" | "ios" — free-text, informational (cleanup / analytics). */
     @Column(name = "platform", length = 20)
     private String platform;
+
+    /** Random per-install id from the client, so a push can target one device of a user. */
+    @Column(name = "install_id", length = 64)
+    private String installId;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)

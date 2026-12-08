@@ -15,6 +15,12 @@ public interface PushDeviceTokenRepository extends JpaRepository<PushDeviceToken
     /** Every device token belonging to any of the given users — for targeted (per-user) pushes. */
     List<PushDeviceTokenEntity> findByUserIdIn(Collection<Long> userIds);
 
+    List<PushDeviceTokenEntity> findByUserId(Long userId);
+
+    List<PushDeviceTokenEntity> findByInstallId(String installId);
+
+    List<PushDeviceTokenEntity> findByInstallIdIn(Collection<String> installIds);
+
     /** Drops every push registration for a user — on logout-everywhere, reset or deletion. */
     long deleteByUserId(Long userId);
 }

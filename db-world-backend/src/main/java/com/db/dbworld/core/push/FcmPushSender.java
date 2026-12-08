@@ -11,6 +11,7 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.io.FileInputStream;
@@ -18,6 +19,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -89,18 +91,36 @@ public class FcmPushSender implements PushSender {
     }
 
     @Override
-    public void sendToTokens(List<String> tokens, String title, String body, Map<String, String> data, String channelId) {
+    public List<String> sendToTokens(List<String> tokens, String title, String body, Map<String, String> data, String channelId) {
         if (!isReady() || tokens == null || tokens.isEmpty()) {
-            return;
+            return List.of();
         }
         // One message per token — the FCM HTTP v1 send API targets a single token per call. Fully
         // best-effort: sendMessage swallows per-token failures so one bad token never aborts the rest.
+        List<String> unregistered = new ArrayList<>();
         for (String token : tokens) {
             if (token == null || token.isBlank()) {
                 continue;
             }
-            sendMessage("token", token.trim(), title, body, data, channelId, "token");
+            if (sendMessage("token", token.trim(), title, body, data, channelId, "token") == SendResult.UNREGISTERED) {
+                unregistered.add(token.trim());
+            }
         }
+        return unregistered;
+    }
+
+    enum SendResult { SENT, UNREGISTERED, FAILED }
+
+    /**
+     * FCM answers 404 with error code {@code UNREGISTERED} once a token is dead for good. Other
+     * failures (quota, server errors, a malformed payload) are transient or our fault and must not
+     * cost the user their registration.
+     */
+    static boolean isUnregistered(Exception e) {
+        if (e instanceof HttpClientErrorException http) {
+            return http.getStatusCode().value() == 404 || http.getResponseBodyAsString().contains("UNREGISTERED");
+        }
+        return false;
     }
 
     /**
@@ -108,7 +128,7 @@ public class FcmPushSender implements PushSender {
      * recipient ({@code "topic"}/{@code "token"}). Best-effort — every failure is logged, never
      * thrown, so a push hiccup can't break the caller.
      */
-    private void sendMessage(String targetKey, String targetValue, String title, String body,
+    private SendResult sendMessage(String targetKey, String targetValue, String title, String body,
                              Map<String, String> data, String channelId, String targetLabel) {
         try {
             long ttlSeconds = settings.getLong(ConfigKeys.PUSH_TTL_SECONDS);
@@ -126,8 +146,14 @@ public class FcmPushSender implements PushSender {
                     .retrieve()
                     .toBodilessEntity();
             log.info("FCM send → {}: {}", targetLabel, title);
+            return SendResult.SENT;
         } catch (Exception e) {
+            if (isUnregistered(e)) {
+                log.info("FCM send to {} skipped: token is no longer registered", targetLabel);
+                return SendResult.UNREGISTERED;
+            }
             log.warn("FCM send to {} failed: {}", targetLabel, e.toString());
+            return SendResult.FAILED;
         }
     }
 

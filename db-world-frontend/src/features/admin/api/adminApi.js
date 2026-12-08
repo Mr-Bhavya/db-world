@@ -362,3 +362,24 @@ export const submitHostAction = ({ action, args = {}, confirm }) =>
 
 export const getHostPower = () =>
   axiosInstance.get('/api/server/host-power').then(r => r.data.data);
+
+/* ─── APP DEVICES (Android version adoption) ───────────────────────── */
+
+export const getAppDeviceSummary = () =>
+  axiosInstance.get('/api/admin/app-devices/summary').then(r => r.data.data);
+
+export const getAppDevices = () =>
+  axiosInstance.get('/api/admin/app-devices').then(r => r.data.data);
+
+// These endpoints report a refusal (cooldown, bad input) as success:false in a 200 body.
+const unwrapOrThrow = (r) => {
+  if (r.data?.success === false) throw Object.assign(new Error(r.data.message), { response: r });
+  return r.data.data;
+};
+
+/** scope: 'BEHIND' (every outdated install) | 'REQUIRED' (only installs below the minimum). */
+export const remindAppUpdate = (scope) =>
+  axiosInstance.post('/api/admin/app-devices/remind', { scope }).then(unwrapOrThrow);
+
+export const updateLiveRollout = ({ percent, paused }) =>
+  axiosInstance.put('/api/admin/app-devices/rollout', { percent, paused }).then(unwrapOrThrow);

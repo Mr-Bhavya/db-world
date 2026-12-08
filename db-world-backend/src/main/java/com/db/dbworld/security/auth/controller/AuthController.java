@@ -36,7 +36,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -141,9 +140,8 @@ public class AuthController {
     /**
      * Rotates the session: returns a new access token and a new refresh token.
      *
-     * <p>The old refresh token is spent by this call, so a client that drops the response
-     * loses the session — that is the deliberate cost of reuse detection. The frontend
-     * coalesces concurrent refreshes into one in-flight request for exactly this reason.
+     * <p>Concurrent requests and lost-response retries share a successor within the bounded
+     * retry window. Clients still coalesce refreshes to avoid unnecessary requests.
      */
     @PostMapping("/refresh-token")
     public ResponseEntity<?> refreshAccessToken(
@@ -253,10 +251,11 @@ public class AuthController {
             throw new DbWorldException(HttpStatus.UNAUTHORIZED, "Invalid authentication");
         }
 
-        List<String> roles = authentication.getAuthorities()
-                .stream()
-                .map(GrantedAuthority::getAuthority)
-                .toList();
+        var user = userService.getUserEntityByEmail(authentication.getName());
+        if (!user.isEnabled() || !user.isAccountNonLocked() || user.isPendingDeletion()) {
+            throw new DbWorldException(HttpStatus.UNAUTHORIZED, "Account is unavailable");
+        }
+        List<String> roles = List.of(user.getRole().getName().name());
 
         log.debug("verify ok for user [{}], roles={}", authentication.getName(), roles);
 
@@ -350,16 +349,23 @@ public class AuthController {
     /**
      * Reads the refresh token from wherever this client keeps it.
      *
-     * <p>The cookie wins when both are present: on web it is the httpOnly one the browser
-     * manages, and preferring a caller-supplied header there would let script-injected content
-     * choose the token.
+     * <p>Web prefers its httpOnly cookie. Native prefers secure storage so a stale WebView
+     * cookie cannot replace the token obtained by its most recent rotation.
      */
+    private String presentedRefreshToken(String cookieToken, HttpServletRequest request) {
+        String header = request.getHeader(REFRESH_TOKEN_HEADER);
+        if (ClientPlatform.from(request.getHeader(ClientPlatform.HEADER)).isNative() && hasText(header)) {
+            return header;
+        }
+        return hasText(cookieToken) ? cookieToken : (hasText(header) ? header : null);
+    }
+
     /**
      * Whether this refresh came from our own client code rather than a cross-site request forged
      * by another website.
      *
      * <p>This is the one endpoint authenticated purely by an ambient credential: the refresh
-     * cookie is {@code SameSite=None} (the Android WebView is a genuinely cross-site origin), CSRF
+     * cookie can be configured as {@code SameSite=None} for cross-site deployments, CSRF
      * protection is disabled app-wide, and the handler takes no {@code @RequestBody}. That
      * combination made it reachable by a plain cross-site form POST — a SIMPLE request, so no
      * preflight is sent and CORS never gets a say. The browser attaches the cookie, and the server
@@ -384,14 +390,6 @@ public class AuthController {
 
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
-    }
-
-    private String presentedRefreshToken(String cookieToken, HttpServletRequest request) {
-        if (cookieToken != null && !cookieToken.isBlank()) {
-            return cookieToken;
-        }
-        String header = request.getHeader(REFRESH_TOKEN_HEADER);
-        return (header != null && !header.isBlank()) ? header : null;
     }
 
     /**

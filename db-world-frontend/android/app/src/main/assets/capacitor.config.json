@@ -13,8 +13,17 @@
 			"api.db-world.in"
 		]
 	},
-	"appendUserAgent": "DBWorldApp/2.0 (Android)",
+	"appendUserAgent": "DBWorldApp/3.0 (Android)",
 	"plugins": {
+		"LiveUpdate": {
+			"publicKey": "DISABLED",
+			"readyTimeout": 60000,
+			"autoBlockRolledBackBundles": true,
+			"autoUpdateStrategy": "none"
+		},
+		"AppUpdate": {
+			"nativeFingerprint": "DISABLED"
+		},
 		"CapacitorHttp": {
 			"enabled": true
 		},

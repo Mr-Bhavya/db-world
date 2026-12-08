@@ -25,9 +25,10 @@ public class LoggingPushSender implements PushSender {
     }
 
     @Override
-    public void sendToTokens(List<String> tokens, String title, String body, Map<String, String> data, String channelId) {
+    public List<String> sendToTokens(List<String> tokens, String title, String body, Map<String, String> data, String channelId) {
         log.info("[push:noop] would send to {} token(s) channel='{}' title='{}' body='{}' data={}",
                 tokens == null ? 0 : tokens.size(), channelId, title, body, data);
+        return List.of();
     }
 
     @Override

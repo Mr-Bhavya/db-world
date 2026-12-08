@@ -16,8 +16,8 @@ import java.util.UUID;
  * One row per sign-in — this is the actual session record.
  *
  * <p>Tokens rotate: every refresh stamps {@link #usedAt} on the presented row and inserts a
- * successor sharing the same {@link #familyId}. A token that is presented twice is therefore
- * a replay of stolen credentials, and the whole family is revoked (see
+ * successor sharing the same {@link #familyId}. A bounded retry window returns that successor;
+ * reuse outside that window revokes the sessions (see
  * {@code AuthenticationService#refreshToken}). Rows are kept after revocation rather than
  * deleted so the session list can show history and so reuse stays detectable.
  */
@@ -56,11 +56,13 @@ public class RefreshTokenEntity {
     private Integer refreshCount;
 
     /**
-     * When this particular token was rotated away. Non-null means it has already been spent —
-     * presenting it again is replay, not a legitimate refresh.
+     * When this particular token was rotated away. Also anchors the fixed retry window.
      */
     @Column(name = "used_at")
     private Instant usedAt;
+
+    @Column(name = "replaced_by")
+    private UUID replacedBy;
 
     /** Set when the session is ended deliberately. Non-null means the token is dead. */
     @Column(name = "revoked_at")

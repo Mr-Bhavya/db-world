@@ -34,8 +34,10 @@ public interface PushSender {
      *
      * @param channelId Android notification-channel id, same semantics as
      *                  {@link #sendToTopic(String, String, String, Map, String)}.
+     * @return tokens FCM reported as no longer registered (app uninstalled or data cleared), so the
+     *         caller can forget them; empty when none failed that way or the sender is inactive.
      */
-    void sendToTokens(List<String> tokens, String title, String body, Map<String, String> data, String channelId);
+    List<String> sendToTokens(List<String> tokens, String title, String body, Map<String, String> data, String channelId);
 
     /** Subscribe device tokens to {@code topic} so a later {@link #sendToTopic} reaches them. */
     void subscribeToTopic(List<String> tokens, String topic);

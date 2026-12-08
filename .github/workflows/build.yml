@@ -101,7 +101,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'   # Android Gradle Plugin needs JDK 17 (not the backend's 25)
+          java-version: '21'   # Matches app/build.gradle (Java 21 target) and the release build
       - name: Build web bundle + Capacitor sync
         working-directory: db-world-frontend
         env:

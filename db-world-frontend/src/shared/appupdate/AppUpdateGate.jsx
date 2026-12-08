@@ -21,14 +21,14 @@ function formatSize(bytes) {
  *
  * <p>Three outcomes, and the third is the one whose absence caused the bug:
  * <ul>
- *   <li>{@code 'show'} — a confirmed ADMIN/OWNER.</li>
- *   <li>{@code 'discard'} — a confirmed non-admin. A real answer, so stop holding the update.</li>
- *   <li>{@code 'wait'} — no answer YET. Either the initial verify is still running, or the app is
+ *   <li>{@code 'show'}: a confirmed ADMIN/OWNER.</li>
+ *   <li>{@code 'discard'}: a confirmed non-admin. A real answer, so stop holding the update.</li>
+ *   <li>{@code 'wait'}: no answer YET. Either the initial verify is still running, or the app is
  *       biometric-locked, or nobody is signed in and still might be.</li>
  * </ul>
  *
  * <p>`locked` matters as much as `loading`. With biometric unlock enabled the auth context starts
- * at <code>{ ...INITIAL_AUTH, loading: false, locked: true }</code> — loading is already false
+ * at <code>{ ...INITIAL_AUTH, loading: false, locked: true }</code>: loading is already false
  * while role is still null, because the fingerprint prompt has not been answered. Treating that as
  * "resolved, not an admin" discarded the update before the user could possibly have unlocked.
  *
@@ -42,18 +42,24 @@ export function adminAudienceDecision(auth) {
   return auth?.isAuthenticated ? 'discard' : 'wait';
 }
 
+export function isUpdateRequired(installedCode, minSupportedCode) {
+  return Number.isSafeInteger(installedCode) && installedCode > 0
+    && Number.isSafeInteger(minSupportedCode) && minSupportedCode > 0
+    && installedCode < minSupportedCode;
+}
+
 /**
  * Self-update gate for the sideloaded Android app. On launch it asks the
  * backend for the latest published build (GET /api/app/version) and, if newer
  * than the installed versionCode, shows the shared AppPromoDialog. Tapping
  * Update downloads the APK and hands off to the system installer (native
- * AppUpdate plugin). A `mandatory` release (or installed build below
- * minSupportedCode) renders the dialog non-dismissable. No-op on web.
+ * AppUpdate plugin). Only an installed build below minSupportedCode renders
+ * the dialog non-dismissable. No-op on web.
  *
  * releaseAudience logic:
  *   "all"   → prompt shown immediately to every user (default, same as before)
  *   "admin" → prompt deferred until auth resolves; only ADMIN / OWNER see it
- * minSupportedCode floor always overrides the audience filter — if the installed
+ * minSupportedCode floor always overrides the audience filter: if the installed
  * build is dangerously old, every user is force-prompted regardless.
  */
 export default function AppUpdateGate() {
@@ -62,7 +68,7 @@ export default function AppUpdateGate() {
   const [info, setInfo] = useState(null);           // latest build + computed `mandatory`
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(null);
+  const [download, setDownload] = useState(null);
   const [needsPerm, setNeedsPerm] = useState(false);
   const [error, setError] = useState(null);
   // Holds a fetched update that targets "admin" audience until auth is ready.
@@ -75,25 +81,29 @@ export default function AppUpdateGate() {
     (async () => {
       try {
         const cur = await CapacitorApp.getInfo();             // { build, version }
-        const curCode = parseInt(cur?.build ?? '0', 10) || 0;
+        const curCode = Number(cur?.build);
+        if (!Number.isSafeInteger(curCode) || curCode <= 0) {
+          throw new Error('Installed Android version code is unavailable');
+        }
         const res = await axiosInstance.get('/api/app/version');
         const latest = res?.data?.data ?? res?.data;
         if (cancelled || !latest || typeof latest.versionCode !== 'number') return;
         if (latest.versionCode <= curCode) return;
 
-        const isBelowFloor = curCode < (latest.minSupportedCode ?? 0);
+        const isBelowFloor = isUpdateRequired(curCode, latest.minSupportedCode);
         const audience = latest.releaseAudience ?? 'all';
 
         // Floor override: everyone must update regardless of audience.
         if (audience === 'all' || isBelowFloor) {
-          const mandatory = Boolean(latest.mandatory) || isBelowFloor;
-          setInfo({ ...latest, mandatory });
+          setInfo({ ...latest, mandatory: isBelowFloor });
           setOpen(true);
         } else {
-          // "admin" audience — wait for auth to resolve before deciding.
+          // "admin" audience: wait for auth to resolve before deciding.
           setPendingAdminUpdate({ ...latest, _curCode: curCode });
         }
-      } catch { /* offline / no release / endpoint absent — silently skip */ }
+      } catch (cause) {
+        console.warn('Android update check failed; the app remains available.', cause);
+      }
     })();
     return () => { cancelled = true; };
   }, []);
@@ -102,7 +112,7 @@ export default function AppUpdateGate() {
    * Once auth is ready, evaluate any deferred admin-audience update.
    *
    * <p>"Ready" has to include `locked`, not just `loading`. When biometric unlock is enabled the
-   * context starts the session at `{ ...INITIAL_AUTH, loading: false, locked: true }` — loading is
+   * context starts the session at `{ ...INITIAL_AUTH, loading: false, locked: true }`: loading is
    * ALREADY false while the role is still null, because the user has not unlocked yet. The old
    * condition read that as "auth resolved, role is not admin", and then consumed the pending
    * update permanently. The dialog was thrown away before the fingerprint prompt had even been
@@ -113,7 +123,7 @@ export default function AppUpdateGate() {
    * v3.0.27 and v3.0.28 were both published admin-only, which routed them straight into the bug.
    *
    * <p>Consumption is now tied to getting a real ANSWER. A signed-in non-admin is a definitive no.
-   * An anonymous visitor is not an answer at all — they may still sign in this session — so the
+   * An anonymous visitor is not an answer at all: they may still sign in this session, so the
    * update keeps waiting rather than being discarded, which also covers "use password instead".
    */
   useEffect(() => {
@@ -121,39 +131,55 @@ export default function AppUpdateGate() {
     const decision = adminAudienceDecision(auth);
     if (decision === 'wait') return;
     if (decision === 'show') {
-      setInfo({ ...pendingAdminUpdate, mandatory: Boolean(pendingAdminUpdate.mandatory) });
+      setInfo({ ...pendingAdminUpdate, mandatory: false });
       setOpen(true);
     }
     setPendingAdminUpdate(null);
   }, [pendingAdminUpdate, auth]);
 
-  // Download progress from the native plugin.
   useEffect(() => {
-    if (Capacitor.getPlatform() !== 'android') return undefined;
-    let handle;
-    AppUpdate.addListener('updateProgress', (e) => {
-      if (typeof e?.progress === 'number') setProgress(e.progress);
-    }).then((h) => { handle = h; }).catch(() => {});
-    return () => handle?.remove?.();
-  }, []);
+    if (Capacitor.getPlatform() !== 'android' || !info) return undefined;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const state = await AppUpdate.getDownload();
+        if (!cancelled) setDownload(state?.versionCode === info.versionCode ? state : null);
+      } catch (cause) {
+        console.warn('Could not read Android update download state.', cause);
+        if (!cancelled) setError('Could not check the download. Please try again.');
+      }
+    };
+    refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [info]);
 
   const startUpdate = useCallback(async () => {
     if (!info) return;
-    setBusy(true); setError(null); setNeedsPerm(false); setProgress(0);
+    setBusy(true); setError(null); setNeedsPerm(false);
     try {
-      const base = getApiBaseUrl();
-      const url = info.apkUrl?.startsWith('http') ? info.apkUrl : `${base}${info.apkUrl}`;
-      const r = await AppUpdate.installApk({ url });
-      if (r?.status === 'needs_permission') {
-        // User was sent to the "install unknown apps" settings screen.
-        setNeedsPerm(true); setBusy(false); setProgress(null);
+      if (download?.status === 'ready') {
+        const result = await AppUpdate.installDownloadedApk();
+        if (result?.status === 'needs_permission') setNeedsPerm(true);
+      } else {
+        if (!info.apkUrl) throw new Error('Update download URL is missing');
+        const base = getApiBaseUrl();
+        const url = info.apkUrl.startsWith('http') ? info.apkUrl : `${base}${info.apkUrl}`;
+        const state = await AppUpdate.downloadApk({ url, versionCode: info.versionCode });
+        setDownload(state);
       }
-      // status 'installing' → the OS installer takes over from here.
-    } catch {
-      setError('Update failed. Please check your connection and try again.');
-      setBusy(false); setProgress(null);
+    } catch (cause) {
+      console.warn('Android update failed.', cause);
+      if (cause?.code === 'INVALID_APK') {
+        setDownload(null);
+        setError('The downloaded update could not be verified. Please download it again.');
+      } else {
+        setError('Update failed. Check your connection and storage, then try again.');
+      }
+    } finally {
+      setBusy(false);
     }
-  }, [info]);
+  }, [info, download]);
 
   if (!open || !info) return null;
 
@@ -161,10 +187,17 @@ export default function AppUpdateGate() {
   const chip = [info.versionName && `v${info.versionName}`, size].filter(Boolean).join(' · ') || null;
 
   // One inline status line: hard error > permission hint > mandatory notice.
+  const downloading = download?.status === 'downloading' || download?.status === 'paused';
   const note = error
     ? { tone: 'error', text: error }
+    : download?.status === 'failed'
+      ? { tone: 'error', text: download.message || 'The download failed. Please try again.' }
     : needsPerm
-      ? { tone: 'warning', text: 'Allow “Install unknown apps” for DB-World in the settings that just opened, then tap Update again.' }
+      ? { tone: 'warning', text: 'Allow “Install unknown apps” for DB-World in the settings that just opened, then tap Install again.' }
+    : download?.status === 'paused'
+      ? { tone: 'warning', text: 'Download paused. Android will resume it when conditions allow.' }
+    : downloading
+      ? { tone: 'warning', text: 'Downloading in the background. Reopen the app to return to this screen.' }
       : info.mandatory
         ? { tone: 'warning', text: 'This update is required to keep using the app.' }
         : null;
@@ -177,12 +210,15 @@ export default function AppUpdateGate() {
       icon={<SystemUpdateAltRoundedIcon />}
       title="Update available"
       chip={chip}
-      subtitle="A newer version of DB-World is ready to install."
+      subtitle={download?.status === 'ready' ? 'The update is downloaded. Android will ask you to confirm installation.' : 'Download in the background using Wi-Fi or mobile data. Android will ask you to confirm installation.'}
       body={info.changelog || null}
       note={note}
-      progress={progress}
+      progress={downloading ? download?.progress : null}
+      showIndeterminate={downloading && !Number.isFinite(download?.progress)}
+      progressLabel={download?.status === 'paused' ? 'Download paused' : 'Downloading update'}
       busy={busy}
-      primaryLabel={needsPerm ? 'Try again' : busy ? 'Starting…' : 'Update now'}
+      primaryDisabled={downloading}
+      primaryLabel={busy ? 'Please wait' : downloading ? 'Downloading' : download?.status === 'ready' ? 'Install update' : 'Download update'}
       onPrimary={startUpdate}
       secondaryLabel={info.mandatory ? undefined : 'Later'}
       onSecondary={() => setOpen(false)}

@@ -31,6 +31,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Check release workflow ordering
         run: node ../scripts/ci/check-release-workflow.cjs
+      - name: Test native compatibility fingerprint
+        run: node --test ../scripts/ci/native-fingerprint.test.cjs
       - name: Lint
         run: npm run lint
 

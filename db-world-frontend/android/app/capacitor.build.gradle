@@ -19,6 +19,7 @@ dependencies {
     implementation project(':capacitor-push-notifications')
     implementation project(':capacitor-screen-orientation')
     implementation project(':capacitor-status-bar')
+    implementation project(':capawesome-capacitor-live-update')
     implementation project(':capgo-capacitor-native-biometric')
     implementation project(':capacitor-video-player')
     implementation project(':capacitor-splash-screen')

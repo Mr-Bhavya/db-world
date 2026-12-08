@@ -1,7 +1,9 @@
 package com.db.dbworld.security.repository;
 
 import com.db.dbworld.security.entity.RefreshTokenEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,6 +25,10 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
      */
     @Query("SELECT t FROM RefreshTokenEntity t JOIN FETCH t.user WHERE t.id = :id")
     Optional<RefreshTokenEntity> findByIdWithUser(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM RefreshTokenEntity t WHERE t.id = :id")
+    Optional<RefreshTokenEntity> findForRotation(@Param("id") UUID id);
 
     /** All sessions ever issued to a user, newest first — powers the session list. */
     List<RefreshTokenEntity> findByUser_UserIdOrderByCreatedDesc(long userId);

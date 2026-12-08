@@ -5,9 +5,11 @@ import { notify } from '@shared/notify';
 
 import { getFcmToken, isPushConfigured, onForegroundMessage } from './firebaseMessaging';
 import { nativeCheckPermission, nativeSetup } from './nativePush';
-import { registerPushToken } from './pushApi';
+import { syncPushToken } from './pushRegistration';
 import { resolveDeepLink } from './deepLink';
 import { notifyRequestsChanged } from '@features/admin/requests/hooks/usePendingRequestCounts';
+import { useAuth } from '@features/auth/context/Authentication';
+import { userKeyOf } from '@shared/device/installId';
 
 const isNative = () => Capacitor.isNativePlatform();
 const webPermission = () => (typeof Notification !== 'undefined' ? Notification.permission : 'denied');
@@ -16,6 +18,9 @@ const platform = () => (isNative() ? 'android' : 'web');
 /** Web push needs the Notification API + service worker + provisioned config; native needs Capacitor. */
 const webSupported = () =>
   typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator && isPushConfigured();
+
+/** Fired after a prompt changes the permission, so the root bootstrap re-reads it and syncs. */
+export const PUSH_PERMISSION_EVENT = 'dbworld:push-permission';
 
 const toastMessage = (title, body) => {
   if (title) notify.info(body ? `${title} — ${body}` : title);
@@ -35,10 +40,15 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
   const supported = native || webSupported();
   const [permission, setPermission] = useState(() => (native ? 'default' : webPermission()));
   const [busy, setBusy] = useState(false);
+  const { auth } = useAuth();
+  // Registration needs a live session: an offline or locked session has no access token.
+  const userKey = auth.isAuthenticated && !auth.offline && !auth.locked && !auth.loading
+    ? userKeyOf(auth.user)
+    : null;
 
   const persist = useCallback((token) => {
-    if (token) registerPushToken(token, platform()).catch(() => {});
-  }, []);
+    if (token && userKey) syncPushToken(token, platform(), userKey).catch(() => {});
+  }, [userKey]);
 
   const onMessage = useCallback((n) => {
     toastMessage(n?.title, n?.body);
@@ -50,12 +60,17 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
   // request/ingestion, a record, an IPO, …), falling back to the app home.
   const onAction = useCallback((n) => window.location.assign(resolveDeepLink(n?.data)), []);
 
-  // Native permission resolves asynchronously — read it once on mount.
+  // Native permission resolves asynchronously, so read it on mount and again whenever a prompt
+  // elsewhere changes it.
   useEffect(() => {
-    if (!native) return undefined;
     let alive = true;
-    nativeCheckPermission().then((p) => { if (alive) setPermission(p); });
-    return () => { alive = false; };
+    const read = () => {
+      if (!native) { setPermission(webPermission()); return; }
+      nativeCheckPermission().then((p) => { if (alive) setPermission(p); });
+    };
+    if (native) read();
+    window.addEventListener(PUSH_PERMISSION_EVENT, read);
+    return () => { alive = false; window.removeEventListener(PUSH_PERMISSION_EVENT, read); };
   }, [native]);
 
   // Silent re-sync + listener attach for already-granted devices (token can rotate over time).
@@ -74,7 +89,8 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
       .then((u) => { if (active) unsubscribe = u; else u(); })
       .catch(() => {});
     return () => { active = false; unsubscribe(); };
-  }, [autoSyncWhenGranted, supported, permission, native, persist, onMessage, onAction]);
+    // userKey is listed so a sign-in or account switch re-registers the token for the new user.
+  }, [autoSyncWhenGranted, supported, permission, native, persist, onMessage, onAction, userKey]);
 
   const enable = useCallback(async () => {
     if (!supported) {
@@ -94,6 +110,7 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
           return;
         }
         setPermission(perm);
+        window.dispatchEvent(new Event(PUSH_PERMISSION_EVENT));
         if (perm !== 'granted') {
           notify.info('Notifications stayed off — you can enable them in device settings.');
           return;
@@ -104,6 +121,7 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
 
       const perm = await Notification.requestPermission();
       setPermission(perm);
+      window.dispatchEvent(new Event(PUSH_PERMISSION_EVENT));
       if (perm !== 'granted') {
         notify.info('Notifications stayed off. You can enable them anytime in your browser settings.');
         return;
@@ -116,8 +134,12 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
       // Only claim success once the token is actually registered (→ topic subscription).
       // Registration needs a signed-in session, so a 401 surfaces as "sign in" rather than a
       // misleading "Notifications on".
+      if (!userKey) {
+        notify.error('Please sign in to turn on notifications, then try again.');
+        return;
+      }
       try {
-        await registerPushToken(token, 'web');
+        await syncPushToken(token, 'web', userKey, { force: true });
         notify.success('Notifications on.');
       } catch {
         notify.error('Please sign in to turn on notifications, then try again.');
@@ -127,7 +149,7 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
     } finally {
       setBusy(false);
     }
-  }, [supported, native, persist, onMessage, onAction]);
+  }, [supported, native, persist, onMessage, onAction, userKey]);
 
   return { supported, permission, busy, enable };
 }

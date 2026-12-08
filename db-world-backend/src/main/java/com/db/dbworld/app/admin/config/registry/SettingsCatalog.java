@@ -22,6 +22,7 @@ public final class SettingsCatalog {
     private static final String C_CINEMA    = "Cinema";
     private static final String C_IPO       = "IPO Tracker";
     private static final String C_PUSH      = "Push Notifications";
+    private static final String C_APP_UPDATE = "App Updates";
     private static final String C_INGESTION = "Media Ingestion";
     private static final String C_LIBRARY   = "Media Library";
     private static final String C_SCHEDULER = "Scheduler";
@@ -250,6 +251,17 @@ public final class SettingsCatalog {
             + "that was offline for days from getting a flood of old notifications when it reconnects. "
             + "Applies to every push (Android/iOS/web). 86400 = 1 day; 0 = FCM default (~4 weeks).",
             86400L, 0L, 2419200L, 2),
+
+        // ── App Updates ───────────────────────────────────────────────────
+        lng(LIVE_UPDATE_ROLLOUT_PERCENT, C_APP_UPDATE, "Live bundle rollout (%)",
+            "Share of Android installs that download a newly published live web bundle. Each install "
+            + "gets a stable bucket per bundle, so raising the value only adds devices. Devices that "
+            + "already installed the bundle keep it when the value is lowered.",
+            100L, 0L, 100L, 0),
+        bool(LIVE_UPDATE_PAUSED, C_APP_UPDATE, "Live bundle rollout paused",
+             "Stops every install from downloading a new live bundle. Use while investigating a bad "
+             + "release; installed bundles still roll back on their own if they fail to start.",
+             false, 1),
 
         // ── Media Ingestion ───────────────────────────────────────────────
         bool(INGESTION_TRACK_REVIEW_ENABLED, C_INGESTION, "Track review enabled",

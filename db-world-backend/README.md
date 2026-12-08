@@ -145,4 +145,19 @@ All endpoints follow a common response envelope:
 }
 ```
 
-Authentication uses a Bearer JWT in the `Authorization` header. Tokens are issued at `/api/auth/login` and refreshed via an `HttpOnly` refresh-token cookie.
+Authentication uses a Bearer JWT in the `Authorization` header. Tokens are issued at `/api/auth/login`.
+Web refresh uses a Secure, HttpOnly, SameSite=Lax cookie; native clients use `X-Refresh-Token`
+from secure storage, which takes precedence over stale native cookies. Web and API must share
+the same site. A genuinely cross-site web deployment needs `jwt.refresh-cookie-same-site=None`,
+HTTPS, and an explicitly allowed CORS origin. The custom-header refresh guard remains required.
+
+Refresh rotation locks the presented row. Retries within 60 seconds from the same platform and
+User-Agent recover the existing live successor without extending the retry deadline or the
+original session expiry. Refresh requests time out after 15 seconds and retry once on a network
+or server failure inside that window. Later reuse still revokes sessions. Apply migration V9 when deploying.
+
+`GET /api/auth/verify` reads the current database role. Open clients revalidate every minute
+while visible, and on focus or reconnection; a changed role triggers a new JWT before updating
+the UI. Android resume explicitly refreshes and verifies. Invalid credentials sign out; transient
+network/server failures preserve the session and are retried on a later check. Offline biometric
+unlock behavior and the single-server in-memory login limiter are unchanged.

@@ -40,6 +40,10 @@
 		"classpath": "com.capacitorjs.plugins.statusbar.StatusBarPlugin"
 	},
 	{
+		"pkg": "@capawesome/capacitor-live-update",
+		"classpath": "io.capawesome.capacitorjs.plugins.liveupdate.LiveUpdatePlugin"
+	},
+	{
 		"pkg": "@capgo/capacitor-native-biometric",
 		"classpath": "ee.forgr.biometric.NativeBiometric"
 	},

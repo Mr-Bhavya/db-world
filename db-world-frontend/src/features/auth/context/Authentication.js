@@ -9,7 +9,6 @@ import { clearAllOfflineVault } from '@features/password-manager/offline/vaultCa
 import { resetVaultOffline } from '@features/password-manager/useVault';
 import { clearAllOfflineWallet } from '@features/wallet/offline/walletCache';
 import {
-  accessTokenExpiringSoon,
   clearSession,
   decodeAccessToken,
   getAccessToken,
@@ -23,6 +22,8 @@ import {
   setStoredRole,
 } from '@shared/auth/tokenStore';
 import constants from '@shared/constants';
+import { clearPushRegistration, unregisterPushOnLogout } from '@shared/push/pushRegistration';
+import { watchSession } from '@shared/auth/sessionRevalidation';
 
 const AuthContext = createContext(null);
 
@@ -159,6 +160,9 @@ export const AuthProvider = ({ children }) => {
 
   const logout = useCallback(async () => {
     try {
+      // Detach this device's push token first, while the session can still authenticate the call,
+      // so a shared phone stops receiving this account's notifications. Bounded and best-effort.
+      await unregisterPushOnLogout();
       // Tell the server to revoke the refresh token.
       // This may fail (404/401/network) if the cookie already expired — that is fine.
       await axiosInstance.post('/api/auth/logout', {});
@@ -196,6 +200,9 @@ export const AuthProvider = ({ children }) => {
       // so starting it before the wallet wipe finishes could leave records behind that
       // nothing can ever open again.
       resetVaultOffline();
+      // The session is already gone, so the token cannot be unregistered from here. Forgetting the
+      // cache makes the next sign-in register again, which moves the token to that account.
+      clearPushRegistration();
       void clearAllOfflineWallet().finally(() => clearAllOfflineVault());
       setAuth({ ...INITIAL_AUTH, loading: false });
       forgetCachedData();
@@ -229,36 +236,14 @@ export const AuthProvider = ({ children }) => {
     return () => window.removeEventListener('auth:token-refreshed', handler);
   }, [syncRole]);
 
-  /* ── Keep the session warm when returning to the foreground ──────────
-     A long-running background download can outlive the short-lived access
-     token. Without this, the first call after resuming (or a cold WebView
-     remount) hits a 401 and — if anything about that refresh is racy — bounces
-     the user to login mid-download. So on every foreground transition we
-     silently mint a fresh token if the current one is expiring. Failures stay
-     quiet here: the next real 401 still force-logs-out if the refresh token is
-     genuinely dead. */
-  useEffect(() => {
-    if (Capacitor.getPlatform() !== 'android') return undefined;
-    let listener;
-    const keepAlive = async () => {
-      if (!hasStoredSession()) return;          // nobody signed in — nothing to keep warm
-      if (!accessTokenExpiringSoon()) return;   // still valid
-      try {
-        const fresh = await refreshAccessToken();
-        setAuth(prev => (prev.isAuthenticated ? { ...prev, token: fresh } : prev));
-      } catch {
-        /* leave it — the next protected request will trigger the real flow */
-      }
-    };
-    (async () => {
-      try {
-        listener = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-          if (isActive) keepAlive();
-        });
-      } catch { /* not on a native platform / plugin missing */ }
-    })();
-    return () => { listener?.remove?.(); };
-  }, []);
+  useEffect(() => watchSession({
+    getAuth: () => authRef.current,
+    onValidated: ({ token, role }) => {
+      syncRole(role);
+      setAuth(prev => ({ ...prev, token }));
+    },
+    nativeApp: Capacitor.getPlatform() === 'android' ? CapacitorApp : null,
+  }), [syncRole]);
 
   /* ── One-time session verification on app mount ──────────────────── */
 

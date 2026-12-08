@@ -102,6 +102,11 @@ public final class ConfigKeys {
     // device offline for days doesn't get a flood of old notifications on reconnect. 0 = FCM default.
     public static final String PUSH_TTL_SECONDS                     = "push.ttl-seconds";
 
+    // Android live web-bundle rollout. A device downloads a new bundle only when its stable bucket
+    // (hash of install id and bundle id, 0 to 99) is below the percentage and the rollout is not paused.
+    public static final String LIVE_UPDATE_ROLLOUT_PERCENT          = "app-update.live.rollout-percent";
+    public static final String LIVE_UPDATE_PAUSED                   = "app-update.live.paused";
+
     // Media Ingestion — interactive audio/subtitle track review (opt-in per job).
     public static final String INGESTION_TRACK_REVIEW_ENABLED         = "ingestion.track-review.enabled";
     public static final String INGESTION_TRACK_REVIEW_TIMEOUT_MINUTES = "ingestion.track-review.timeout-minutes";

@@ -9,14 +9,13 @@ import { usePushNotifications } from './usePushNotifications';
 
 /**
  * A gentle, dismissible invitation to turn on push notifications, shown only when push is supported
- * and the user hasn't decided yet (permission === 'default'). Mounting this also wires the push
- * hook's side effects (silent token re-sync for already-granted users + foreground-message toasts),
- * so it's the single mount point for web push on the hub. Renders nothing once enabled, denied, or
+ * and the user hasn't decided yet (permission === 'default'). Token re-sync and message listeners
+ * live in the root PushBootstrap, so this only asks. Renders nothing once enabled, denied, or
  * dismissed.
  */
 export default function NotificationsPrompt() {
   const T = useT();
-  const { supported, permission, busy, enable } = usePushNotifications();
+  const { supported, permission, busy, enable } = usePushNotifications({ autoSyncWhenGranted: false });
   const [dismissed, setDismissed] = useState(false);
 
   if (!supported || permission !== 'default' || dismissed) return null;

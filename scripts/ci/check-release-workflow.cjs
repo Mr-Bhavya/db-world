@@ -32,52 +32,68 @@ function visit(name, ancestors = new Set()) {
 
 for (const name of Object.keys(jobs)) visit(name);
 assert.ok(jobs['resolve-source'].steps[0].with.ref.includes('github.sha'));
-for (const name of ['backend-build', 'frontend-build', 'android-build']) {
+for (const name of ['frontend-build', 'android-build']) {
   assert.ok(jobs[name].steps[0].with.ref.includes('needs.resolve-source.outputs.revision'), `${name} must use the pinned commit`);
   assert.ok(dependencies(jobs[name]).includes('resolve-source'));
+  assert.equal(jobs[name].environment, 'production', `${name} needs production environment secrets`);
 }
 assert.ok(jobs['backend-image'].with.ref.includes('needs.resolve-source.outputs.revision'));
 assert.ok(dependencies(jobs['android-build']).includes('frontend-build'));
-for (const name of ['android-build', 'backend-deploy', 'backend-deploy-docker', 'frontend-deploy', 'resolve-source']) {
+for (const name of ['android-build', 'backend-deploy', 'frontend-deploy', 'resolve-source']) {
   assert.ok(dependencies(jobs['android-release']).includes(name), `Release must wait for ${name}`);
 }
-for (const name of ['frontend-build', 'backend-deploy', 'backend-deploy-docker']) {
+for (const name of ['frontend-build', 'live-update-sign', 'backend-deploy']) {
   assert.ok(dependencies(jobs['frontend-deploy']).includes(name));
 }
+assert.ok(dependencies(jobs['live-update-sign']).includes('live-update-key'));
+assert.ok(dependencies(jobs['android-build']).includes('live-update-key'));
+assert.equal(jobs['live-update-sign'].environment, 'production');
+assert.equal(jobs['live-update-key'].environment, 'production');
+assert.ok(!jobs['live-update-sign'].steps.some(step => step.uses?.startsWith('actions/checkout@')));
+assert.ok(!jobs['live-update-key'].steps.some(step => step.uses?.startsWith('actions/checkout@')));
+const fingerprintOutput = 'needs.frontend-build.outputs.native_fingerprint';
+assert.ok(jobs['frontend-build'].outputs?.native_fingerprint, 'frontend-build must publish the native fingerprint');
+for (const name of ['live-update-sign', 'android-build']) {
+  assert.ok(dependencies(jobs[name]).includes('frontend-build'));
+  assert.ok(JSON.stringify(jobs[name].steps).includes(fingerprintOutput), `${name} must use the shared native fingerprint`);
+}
+const inputs = Object.keys(workflow.on.workflow_dispatch.inputs);
+assert.ok(!inputs.some(name => name.startsWith('live_')), 'Live-update compatibility must not need manual inputs');
+const versionStep = jobs['android-build'].steps.find(step => step.id === 'ver');
+assert.ok(versionStep.env.GH_TOKEN.includes('github.token'), 'Version lookup must use an authenticated request');
+assert.ok(versionStep.run.includes('Could not determine the latest release'), 'Failed version lookup must fail explicitly');
 
 let cases = 0;
 for (const backend of ['true', 'false']) {
   for (const frontend of ['true', 'false']) {
     for (const android of ['true', 'false']) {
-      for (const runtime of ['docker', 'war']) {
-        const inputs = { backend, frontend, android, backend_runtime: runtime };
-        const backendJob = runtime === 'docker' ? 'backend-deploy-docker' : 'backend-deploy';
-        const states = {
-          'frontend-build': frontend === 'true' || android === 'true' ? 'success' : 'skipped',
-          'android-build': android === 'true' ? 'success' : 'skipped',
-          'backend-deploy': backend === 'true' && runtime === 'war' ? 'success' : 'skipped',
-          'backend-deploy-docker': backend === 'true' && runtime === 'docker' ? 'success' : 'skipped',
-          'frontend-deploy': frontend === 'true' ? 'success' : 'skipped',
-        };
-        assert.equal(allowed('frontend-build', inputs, states), frontend === 'true' || android === 'true');
-        assert.equal(allowed('android-release', inputs, states), android === 'true');
-        assert.equal(allowed('frontend-deploy', inputs, states), frontend === 'true');
-        assert.equal(allowed('android-release', inputs, states, true), false);
-        assert.equal(allowed('frontend-deploy', inputs, states, true), false);
-        cases += 5;
-        for (const status of ['failure', 'cancelled', 'skipped']) {
-          assert.equal(allowed('android-release', inputs, { ...states, 'android-build': status }), false);
-          assert.equal(allowed('frontend-deploy', inputs, { ...states, 'frontend-build': status }), false);
+      const inputs = { backend, frontend, android };
+      const states = {
+        'frontend-build': frontend === 'true' || android === 'true' ? 'success' : 'skipped',
+        'android-build': android === 'true' ? 'success' : 'skipped',
+        'backend-deploy': backend === 'true' ? 'success' : 'skipped',
+        'frontend-deploy': frontend === 'true' ? 'success' : 'skipped',
+        'live-update-sign': frontend === 'true' ? 'success' : 'skipped',
+      };
+      assert.equal(allowed('frontend-build', inputs, states), frontend === 'true' || android === 'true');
+      assert.equal(allowed('android-release', inputs, states), android === 'true');
+      assert.equal(allowed('frontend-deploy', inputs, states), frontend === 'true');
+      assert.equal(allowed('android-release', inputs, states, true), false);
+      assert.equal(allowed('frontend-deploy', inputs, states, true), false);
+      cases += 5;
+      for (const status of ['failure', 'cancelled', 'skipped']) {
+        assert.equal(allowed('android-release', inputs, { ...states, 'android-build': status }), false);
+        assert.equal(allowed('frontend-deploy', inputs, { ...states, 'frontend-build': status }), false);
+        assert.equal(allowed('frontend-deploy', inputs, { ...states, 'live-update-sign': status }), false);
+        cases += 3;
+        if (backend === 'true') {
+          assert.equal(allowed('android-release', inputs, { ...states, 'backend-deploy': status }), false);
+          assert.equal(allowed('frontend-deploy', inputs, { ...states, 'backend-deploy': status }), false);
           cases += 2;
-          if (backend === 'true') {
-            assert.equal(allowed('android-release', inputs, { ...states, [backendJob]: status }), false);
-            assert.equal(allowed('frontend-deploy', inputs, { ...states, [backendJob]: status }), false);
-            cases += 2;
-          }
-          if (frontend === 'true') {
-            assert.equal(allowed('android-release', inputs, { ...states, 'frontend-deploy': status }), false);
-            cases++;
-          }
+        }
+        if (frontend === 'true') {
+          assert.equal(allowed('android-release', inputs, { ...states, 'frontend-deploy': status }), false);
+          cases++;
         }
       }
     }

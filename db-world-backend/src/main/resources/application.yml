@@ -152,10 +152,10 @@ jwt:
   private-key-path: runtime/rsa-private.key
   access-token-ttl: 15m
   refresh-token-ttl: 30d
-  # Refresh-cookie attributes. None+Secure lets the cookie flow from any WebView/SPA
-  # origin over HTTPS (the Android app). The local profile relaxes this for http dev.
+  # Same-site web/API use Lax. Native uses a secure-storage token header, not cookies.
+  # Cross-site web deployments can override this to None (requires Secure and allowed CORS).
   refresh-cookie-secure: true
-  refresh-cookie-same-site: None
+  refresh-cookie-same-site: Lax
 
 # Google Sign-In. The backend verifies the ID token itself against Google's JWKS, so no
 # Google SDK or client secret is involved — only the client IDs a token may be issued FOR.
