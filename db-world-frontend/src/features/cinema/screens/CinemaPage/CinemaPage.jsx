@@ -20,6 +20,9 @@ import { genreIdFromSlug, genreNameFromSlug, pagePath } from '../../utils/genreN
 import { useAnimatedRgbVar } from '../../components/HeroBanner/heroUtils';
 import Constants from '@shared/constants';
 import usePageMeta from '@shared/hooks/usePageMeta';
+import { useT } from '@shared/theme';
+import { useLocation } from 'react-router-dom';
+import { cinemaBarColor, setSystemBarSurface } from '@platform/android/systemBarAppearance';
 
 const PAGE_MAP = {
   home: 'home',
@@ -29,6 +32,8 @@ const PAGE_MAP = {
 };
 
 const CinemaPage = ({ pageType = 'home' }) => {
+  const T = useT();
+  const { pathname } = useLocation();
   const apiPage = PAGE_MAP[pageType] ?? 'home';
   // PageType enum the backend expects ('HOME' | 'MOVIES' | 'SERIES'). Sent with
   // each rail-records fetch so a multi-page rail scopes its content to this page.
@@ -274,6 +279,8 @@ const CinemaPage = ({ pageType = 'home' }) => {
   // stays for the real case it serves: switching to Movies / a genre page,
   // where the wash genuinely has to disappear.
   const showWash = billboardVariant === 'spotlight';
+  const barColor = showWash ? cinemaBarColor(heroColor, T.cinemaBg) : T.cinemaBg;
+  useEffect(() => setSystemBarSurface(pathname, barColor), [pathname, barColor]);
 
   // Device-specific overlay sizing.
   // `solidEnd` is tuned to land just past the hero's bottom edge so the colour
@@ -312,10 +319,10 @@ const CinemaPage = ({ pageType = 'home' }) => {
         rgba(${c}, 0.72) ${fadeMid}%,
         rgba(${c}, 0.34) 82%,
         rgba(${c}, 0.12) 90%,
-        #141414 100%
+        ${T.cinemaBg} 100%
       )
     `;
-  }, [overlayConfig]);
+  }, [overlayConfig, T.cinemaBg]);
 
   return (
     <Box
@@ -328,10 +335,10 @@ const CinemaPage = ({ pageType = 'home' }) => {
         // whole page, and the browser dropped the main scroller's fast path. `clip` cuts the
         // same overflow without creating a scroller.
         overflowX: 'clip',
-        background: '#141414',
+        background: T.cinemaBg,
         color: '#fff',
         pb: { xs: '96px', md: 8 },
-        '--cinema-bg': '#141414',
+        '--cinema-bg': T.cinemaBg,
       }}
     >
       {/* Device-specific image-color overlay */}

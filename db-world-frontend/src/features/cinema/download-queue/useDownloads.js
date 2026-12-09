@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import DbWorldDownload from '@platform/android/DbWorldDownload';
+import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { runDownloadBatch } from './downloadActions';
 
 export function normalizeDownload(item = {}) {
   return {
@@ -35,6 +38,7 @@ function upsert(items, incoming) {
 export function useDownloads() {
   const [downloads, setDownloads] = useState([]);
   const [loading,   setLoading]   = useState(true);
+  const [error, setError] = useState(null);
   const [wifiOnly,  setWifiOnly]  = useState(false);
   const [concurrency,    setConcurrencyState] = useState(1);
   const [maxConcurrency, setMaxConcurrency]   = useState(3);
@@ -42,6 +46,7 @@ export function useDownloads() {
   const refresh = useCallback(async () => {
     try {
       const res = await DbWorldDownload.listDownloads();
+      setError(null);
       setDownloads(prev => {
         const prevById = new Map(prev.map(d => [d.downloadId, d]));
         return (res.downloads ?? []).map(item => {
@@ -57,6 +62,7 @@ export function useDownloads() {
         });
       });
     } catch (e) {
+      setError(e);
       console.error('[useDownloads] fetch failed', e);
     } finally {
       setLoading(false);
@@ -80,64 +86,97 @@ export function useDownloads() {
   // Real-time events
   useEffect(() => {
     const listeners = [];
+    let disposed = false;
+    const listen = async (event, handler) => {
+      const handle = await DbWorldDownload.addListener(event, handler);
+      if (disposed) void handle.remove();
+      else listeners.push(handle);
+    };
     (async () => {
-      listeners.push(
         // First byte after a resume → drop the transient "resuming" flag.
-        await DbWorldDownload.addListener('downloadProgress', d =>
+        await listen('downloadProgress', d =>
           setDownloads(prev => upsert(prev, {
             ...d,
             status: d.status || 'running',
             ...(d.speedBytesPerSec > 0 ? { _resuming: false } : {}),
-          }))),
-        await DbWorldDownload.addListener('downloadStateChanged', d => {
+          })));
+        await listen('downloadStateChanged', d => {
           // Keep "resuming" through the pending→running churn; only a settled state
           // (paused/cancelled/failed/success) ends it. Progress (below) clears it too.
           const settled = ['paused', 'cancelled', 'failed', 'success'].includes(d.status);
           setDownloads(prev => upsert(prev, settled ? { ...d, _resuming: false } : d));
-        }),
-        await DbWorldDownload.addListener('downloadComplete', d =>
-          setDownloads(prev => upsert(prev, { ...d, status: 'success', progress: 100 }))),
-        await DbWorldDownload.addListener('downloadError', d =>
-          setDownloads(prev => upsert(prev, { ...d, status: 'failed' }))),
-        await DbWorldDownload.addListener('downloadAdded', d =>
-          setDownloads(prev => upsert(prev, { ...d, status: d.status || 'pending' }))),
-        await DbWorldDownload.addListener('downloadRemoved', d =>
-          setDownloads(prev => prev.filter(x => x.downloadId !== d.downloadId))),
-      );
-    })();
-    return () => listeners.forEach(l => l?.remove());
+        });
+        await listen('downloadComplete', d =>
+          setDownloads(prev => upsert(prev, { ...d, status: 'success', progress: 100 })));
+        await listen('downloadError', d =>
+          setDownloads(prev => upsert(prev, { ...d, status: 'failed' })));
+        await listen('downloadAdded', d =>
+          setDownloads(prev => upsert(prev, { ...d, status: d.status || 'pending' })));
+        await listen('downloadRemoved', d =>
+          setDownloads(prev => prev.filter(x => x.downloadId !== d.downloadId)));
+    })().catch(failure => {
+      if (!disposed) setError(failure);
+      console.error('[useDownloads] event subscription failed', failure);
+    });
+    return () => {
+      disposed = true;
+      listeners.forEach(listener => void listener.remove());
+    };
   }, []);
 
-  // Polling fallback: events fire only when this component is mounted.
-  // If a download was started from another page, events were missed.
-  // Poll listDownloads() every 2 s while any download is active/queued.
   const downloadsRef = useRef(downloads);
   useEffect(() => { downloadsRef.current = downloads; }, [downloads]);
 
   useEffect(() => {
+    let foreground = true;
+    let disposed = false;
+    let nativeListener;
+    const visible = () => document.visibilityState !== 'hidden';
+    const onVisible = () => { if (foreground && visible()) void refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    if (Capacitor.getPlatform() === 'android') {
+      void App.addListener('appStateChange', ({ isActive }) => {
+        foreground = isActive;
+        if (isActive) void refresh();
+      }).then(listener => {
+        if (disposed) void listener.remove();
+        else nativeListener = listener;
+      }).catch(failure => {
+        if (!disposed) setError(failure);
+        console.error('[useDownloads] lifecycle subscription failed', failure);
+      });
+    }
     const id = setInterval(() => {
+      if (!foreground || !visible()) return;
       const hasActive = downloadsRef.current.some(
-        d => d.status === 'running' || d.status === 'pending' || d.status === 'paused' || d.status === 'handed_off'
+        d => d.status === 'running' || d.status === 'pending' || d.status === 'handed_off'
       );
       if (hasActive) refresh();
     }, 2000);
-    return () => clearInterval(id);
+    return () => {
+      disposed = true;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+      void nativeListener?.remove();
+    };
   }, [refresh]);
 
   // Actions
   const pause = useCallback(async (id) => {
     // Optimistically zero speed/ETA so the UI reflects the pause instantly (no lingering decay).
     setDownloads(prev => prev.map(d => d.downloadId === id ? { ...d, status: 'paused', speedBytesPerSec: 0, etaSeconds: -1 } : d));
-    await DbWorldDownload.pauseDownload({ downloadId: id });
-  }, []);
+    try { await DbWorldDownload.pauseDownload({ downloadId: id }); }
+    catch (failure) { await refresh(); throw failure; }
+  }, [refresh]);
 
   // Resume: optimistically show a "resuming" state so the UI reacts instantly
   // instead of dwelling on "pending" while Fetch re-queues and negotiates the range.
   const resume = useCallback(async (id) => {
     setDownloads(prev => prev.map(d =>
       d.downloadId === id ? { ...d, status: 'running', _resuming: true, speedBytesPerSec: 0 } : d));
-    await DbWorldDownload.resumeDownload({ downloadId: id });
-  }, []);
+    try { await DbWorldDownload.resumeDownload({ downloadId: id }); }
+    catch (failure) { await refresh(); throw failure; }
+  }, [refresh]);
 
   // Cancel STOPS the transfer but keeps a 'cancelled' record (redownload-able).
   const cancel = useCallback(async (id) => {
@@ -163,19 +202,19 @@ export function useDownloads() {
     setDownloads(prev => prev.map(d =>
       (d.status === 'running' || d.status === 'pending')
         ? { ...d, status: 'paused', _resuming: false, speedBytesPerSec: 0 } : d));
-    for (const id of ids) {
-      try { await DbWorldDownload.pauseDownload({ downloadId: id }); } catch { /* keep going */ }
-    }
-  }, []);
+    try {
+      await runDownloadBatch(ids, id => DbWorldDownload.pauseDownload({ downloadId: id }));
+    } finally { await refresh(); }
+  }, [refresh]);
 
   const resumeAll = useCallback(async () => {
     const ids = downloadsRef.current.filter(d => d.status === 'paused').map(d => d.downloadId);
     setDownloads(prev => prev.map(d =>
       d.status === 'paused' ? { ...d, status: 'running', _resuming: true, speedBytesPerSec: 0 } : d));
-    for (const id of ids) {
-      try { await DbWorldDownload.resumeDownload({ downloadId: id }); } catch { /* keep going */ }
-    }
-  }, []);
+    try {
+      await runDownloadBatch(ids, id => DbWorldDownload.resumeDownload({ downloadId: id }));
+    } finally { await refresh(); }
+  }, [refresh]);
 
   const toggleWifiOnly = useCallback(async (next) => {
     setWifiOnly(next);
@@ -183,6 +222,7 @@ export function useDownloads() {
       await DbWorldDownload.setNetworkPolicy({ wifiOnly: next });
     } catch (e) {
       console.error('[useDownloads] setNetworkPolicy failed', e);
+      setError(e);
       setWifiOnly(prev => !prev); // revert on failure
     }
   }, []);
@@ -200,7 +240,7 @@ export function useDownloads() {
   }, [concurrency]);
 
   return {
-    downloads, loading, refresh,
+    downloads, loading, error, refresh,
     wifiOnly, toggleWifiOnly,
     concurrency, maxConcurrency, setConcurrency,
     actions: { pause, resume, cancel, remove, retry, pauseAll, resumeAll },

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { getTokens } from './index';
 import { DB_ADMIN_BASE_ROUTE } from '@shared/constants';
 
@@ -15,6 +15,10 @@ function makeProvider(storageKey, defaultMode) {
         return next;
       });
     }, []);
+
+    useEffect(() => {
+      window.dispatchEvent(new Event('dbworld:theme-changed'));
+    }, [mode]);
 
     const T = useMemo(() => getTokens(mode), [mode]);
     const value = useMemo(() => ({ mode, toggleMode, T }), [mode, toggleMode, T]);

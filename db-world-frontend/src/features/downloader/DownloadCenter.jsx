@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import {
-  Alert, Box, Button, Chip, Container, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Chip, Container, DialogActions, DialogContent,
   DialogTitle, FormControlLabel, IconButton, LinearProgress, ListItemIcon,
   ListItemText, Menu, MenuItem, Stack, Switch, Tab, Tabs, Tooltip, Typography,
 } from '@mui/material';
@@ -23,6 +23,7 @@ import {
 import MediaJobList from './MediaJobList';
 import DownloadCard from './components/DownloadCard';
 import SheetDialog from '@shared/components/SheetDialog';
+import DownloadEnvironment from './components/DownloadEnvironment';
 
 const EMPTY_LIST = [];
 const DEVICE_ACTIVE = new Set(['running', 'pending', 'paused', 'handed_off']);
@@ -162,6 +163,11 @@ export default function DownloadCenter() {
   const goCinema = () => navigate(Constants.DB_CINEMA_BROWSE_ROUTE);
   const goDownloader = () => navigate(Constants.DB_MEDIA_DOWNLOADER_ROUTE);
   const refresh = () => { media.refetch(); device.refresh(); };
+  const bulkAction = async (action) => {
+    setError('');
+    try { await device.actions[action](); }
+    catch (failure) { setError(errorMessage(failure)); }
+  };
 
   const act = async (item, action, options) => {
     const id = item.downloadId;
@@ -265,7 +271,7 @@ export default function DownloadCenter() {
             <>
               <MenuItem disabled={!hasRunning && !hasQueued} onClick={() => {
                 if (demoMode) setDemoDownloads((items) => items.map((item) => ['running', 'pending'].includes(item.status) ? { ...item, status: 'paused', speedBytesPerSec: 0 } : item));
-                else device.actions.pauseAll();
+                else void bulkAction('pauseAll');
                 setMenuAnchor(null);
               }}>
                 <ListItemIcon><Pause sx={{ color: T.warning }} /></ListItemIcon>
@@ -273,7 +279,7 @@ export default function DownloadCenter() {
               </MenuItem>
               <MenuItem disabled={!hasPaused} onClick={() => {
                 if (demoMode) setDemoDownloads((items) => items.map((item) => item.status === 'paused' ? { ...item, status: 'running', speedBytesPerSec: 5_200_000 } : item));
-                else device.actions.resumeAll();
+                else void bulkAction('resumeAll');
                 setMenuAnchor(null);
               }}>
                 <ListItemIcon><PlayArrow sx={{ color: T.success }} /></ListItemIcon>
@@ -290,6 +296,8 @@ export default function DownloadCenter() {
             </>
           )}
         </Menu>
+
+        <DownloadEnvironment />
 
         <Box sx={{
           display: 'grid',
@@ -350,7 +358,11 @@ export default function DownloadCenter() {
           </Tabs>
         </Box>
 
-        {(error || media.error) && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setError('')}>{error || errorMessage(media.error)}</Alert>}
+        {(error || media.error || device.error) && (
+          <Alert severity="error" sx={{ mb: 1 }}>
+            {error || errorMessage(media.error || device.error)}
+          </Alert>
+        )}
         {(media.isLoading || device.loading) && <LinearProgress aria-label="Loading downloads" sx={{ mb: 1, height: 2 }} />}
 
         {showServer && filtered.serverJobs.length > 0 && (
@@ -387,7 +399,9 @@ export default function DownloadCenter() {
                   speed: item.status === 'paused' ? null : item.speedBytesPerSec,
                   eta: item.status === 'paused' ? null : item.etaSeconds,
                   paused: item.status === 'paused',
-                  message: { pending: 'Waiting to start', paused: 'Paused' }[item.status],
+                  message: item.interrupted ? 'Paused by Android. Resume when ready.'
+                    : item.pauseReason === 'policy' ? 'Waiting for an allowed network'
+                      : { pending: 'Waiting to start', paused: 'Paused' }[item.status],
                 } : null;
                 let mainAction = null;
                 if (item.status === 'handed_off') mainAction = <Tooltip title="Close browser transfer"><IconButton color="success" aria-label="Close browser transfer" disabled={busy} onClick={() => act(item, 'finish')}><CheckCircleOutline /></IconButton></Tooltip>;
@@ -420,6 +434,13 @@ export default function DownloadCenter() {
                     </>}
                     compact
                   >
+                    {item.status === 'paused' && (
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                        {item.interrupted ? 'Android interrupted this transfer. Your partial file is kept; resume to continue.'
+                          : item.pauseReason === 'policy' ? 'Waiting for an allowed network. Check Wi-Fi-only settings.'
+                            : 'Paused by you. Resume when ready.'}
+                      </Typography>
+                    )}
                     {item.status === 'handed_off' && <Alert severity="info" icon={<Download />} sx={{ mt: 0.75, py: 0 }}>Close this entry after the browser transfer finishes.</Alert>}
                   </DownloadCard>
                 );
@@ -429,7 +450,7 @@ export default function DownloadCenter() {
         </Box>
       </Container>
 
-      <Dialog open={!!confirm} onClose={() => !confirm || !busyIds.has(confirm.downloadId) ? setConfirm(null) : null} fullWidth maxWidth="xs">
+      <SheetDialog open={!!confirm} onClose={() => !confirm || !busyIds.has(confirm.downloadId) ? setConfirm(null) : null} fullWidth maxWidth="xs">
         <DialogTitle>Remove download?</DialogTitle>
         <DialogContent>
           <Typography sx={{ color: 'text.secondary' }}>The download record will be removed from this list.</Typography>
@@ -448,7 +469,7 @@ export default function DownloadCenter() {
             Remove
           </Button>
         </DialogActions>
-      </Dialog>
+      </SheetDialog>
       <SheetDialog
         open={Boolean(infoItem)}
         onClose={() => setInfoItem(null)}
@@ -485,6 +506,8 @@ export default function DownloadCenter() {
             <InfoRow T={T} label="Started" value={formatAbsoluteTime(infoItem?.startedAt || infoItem?.addedAt) || null} />
             <InfoRow T={T} label="Completed" value={formatAbsoluteTime(infoItem?.completedAt) || null} />
             <InfoRow T={T} label="Download time" value={infoItem?.durationMs ? durationLabel(infoItem.durationMs) : null} />
+            {nativeClient && <InfoRow T={T} label="Saved folder" value="Downloads/Db-world" />}
+            {nativeClient && <InfoRow T={T} label="File checksum" value={infoItem?.checksumVerified ? 'Verified against the supplied checksum' : 'Not verified: no successful checksum check recorded'} />}
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setInfoItem(null)} sx={{ minHeight: 44 }}>Close</Button></DialogActions>

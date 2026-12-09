@@ -1,4 +1,6 @@
 import SheetDialog from '@shared/components/SheetDialog';
+import { Capacitor } from '@capacitor/core';
+import DbWorldDownload from '@platform/android/DbWorldDownload';
 import React, { useMemo } from 'react';
 import {
   Autocomplete,
@@ -14,8 +16,6 @@ import {
   TextField,
   Tooltip,
   Typography,
-  useMediaQuery,
-  useTheme,
 } from '@mui/material';
 import {
   AirRounded, CompressRounded, ExploreRounded, GpsFixedRounded, LocationOnRounded,
@@ -724,6 +724,11 @@ const EXPLANATION = {
     body: 'Your device did not return a position in time. Trying again usually works — a first fix can be slow indoors.',
     retry: true,
   },
+  [LocationError.SERVICES_DISABLED]: {
+    title: 'Device location is off',
+    body: 'Turn on Android location services, or search for a city instead. Approximate location is enough for weather.',
+    retry: true,
+  },
 };
 
 const ASK = {
@@ -734,15 +739,12 @@ const ASK = {
 
 export function LocationDialog({ open, reason, onAllow, onDismiss }) {
   const T = useT();
-  const theme = useTheme();
-  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const copy = reason ? EXPLANATION[reason] ?? EXPLANATION[LocationError.UNAVAILABLE] : ASK;
 
   return (
     <SheetDialog
       open={open}
       onClose={onDismiss}
-      fullScreen={fullScreen}
       maxWidth="xs"
       fullWidth
       slotProps={{
@@ -750,9 +752,9 @@ export function LocationDialog({ open, reason, onAllow, onDismiss }) {
           sx: {
             bgcolor: T.bg,
             backgroundImage: 'none',
-            border: fullScreen ? 'none' : `1px solid ${T.glassBorder}`,
-            borderRadius: fullScreen ? 0 : 4,
-            m: fullScreen ? 0 : 2,
+            borderColor: T.glassBorder,
+            borderRadius: 4,
+            m: 2,
           },
         },
       }}
@@ -787,6 +789,13 @@ export function LocationDialog({ open, reason, onAllow, onDismiss }) {
           '& > button': { width: '100%', m: '0 !important' },
         }}
       >
+        {Capacitor.getPlatform() === 'android' &&
+          [LocationError.DENIED, LocationError.SERVICES_DISABLED].includes(reason) && (
+            <Button onClick={async () => {
+              try { await DbWorldDownload.openSettings({ section: reason === LocationError.SERVICES_DISABLED ? 'location' : 'app' }); }
+              catch { /* City search remains available if settings cannot open. */ }
+            }}>Open Android settings</Button>
+          )}
         {copy.retry && (
           <Button
             onClick={onAllow}

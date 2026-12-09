@@ -7,6 +7,7 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
+import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,10 +21,8 @@ import java.util.List;
  * everything over JSON-RPC ({@link Aria2Rpc}); aria2 owns the queue, segmented multi-connection
  * transfers, HTTP-Range resume, retries and stall handling.
  *
- * Persistence: {@code --save-session} writes unfinished downloads to disk periodically and on
- * shutdown; {@code --input-file} reloads them (with their gid) on the next start, so a
- * process kill resumes cleanly. {@code --stop-with-process=<our pid>} guarantees aria2c exits
- * with the app instead of lingering as a zombie.
+ * Session and control files preserve resumable offsets. DownloadEngine reconstructs the
+ * authoritative metadata queue paused, then applies network, battery and manual-pause policy.
  */
 final class Aria2Daemon {
 
@@ -34,6 +33,7 @@ final class Aria2Daemon {
     private final String    binaryPath;
     private final File      downloadDir;
     private final File      sessionFile;
+    private final File      certificateBundle;
     private final String    secret;
     private final Aria2Rpc  rpc;
 
@@ -44,6 +44,7 @@ final class Aria2Daemon {
         this.binaryPath  = ctx.getApplicationInfo().nativeLibraryDir + "/libaria2c.so";
         this.downloadDir = downloadDir;
         this.sessionFile = sessionFile;
+        this.certificateBundle = new File(ctx.getFilesDir(), "aria2-system-ca.pem");
         this.secret      = secret;
         this.rpc         = new Aria2Rpc(HOST, PORT, secret);
     }
@@ -64,10 +65,20 @@ final class Aria2Daemon {
      * process failed to become ready, so the plugin can surface a clean error to the UI.
      */
     synchronized boolean ensureStarted(int concurrentLimit) {
-        if (pingOk()) return true;              // already serving (this or a prior launch)
+        if (pingOk()) {
+            if (isProcessAlive()) return true;
+            // An orphan must not transfer with an older queue, policy or TLS configuration.
+            try { rpc.call("aria2.shutdown"); } catch (Exception ignored) { }
+            long deadline = SystemClock.uptimeMillis() + 6000;
+            while (pingOk() && SystemClock.uptimeMillis() < deadline) {
+                try { Thread.sleep(100); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+            }
+            if (pingOk()) return false;
+        }
         if (!binaryAvailable()) {
             Log.e(TAG, "aria2c binary not found at " + binaryPath
-                    + " — drop libaria2c.so into jniLibs/<abi>/ for this device.");
+                    + ": include libaria2c.so in jniLibs/<abi>/ for this device.");
             return false;
         }
         try {
@@ -85,7 +96,7 @@ final class Aria2Daemon {
         return isProcessAlive() && pingOk();
     }
 
-    /** Save the session and stop the process (best-effort; also covered by --stop-with-process). */
+    /** Save the session and stop the process when its service/job ownership ends. */
     synchronized void shutdown() {
         try { rpc.saveSession(); } catch (Exception ignored) {}
         try { rpc.call("aria2.shutdown"); } catch (Exception ignored) {}
@@ -98,6 +109,7 @@ final class Aria2Daemon {
     // ─── internals ──────────────────────────────────────────────────────────────
 
     private void startProcess(int concurrentLimit) throws Exception {
+        writeSystemCertificates();
         File bin = new File(binaryPath);
         //noinspection ResultOfMethodCallIgnored
         bin.setExecutable(true, false); // installer already marks it +x; belt-and-suspenders
@@ -120,7 +132,7 @@ final class Aria2Daemon {
         a.add("--rpc-listen-all=false");
         a.add("--rpc-listen-port=" + PORT);
         a.add("--rpc-secret=" + secret);
-        a.add("--rpc-allow-origin-all=true");
+        a.add("--rpc-allow-origin-all=false");
         // Storage + resume
         a.add("--dir=" + downloadDir.getAbsolutePath());
         a.add("--continue=true");
@@ -141,22 +153,21 @@ final class Aria2Daemon {
         a.add("--lowest-speed-limit=1K");  // drop & retry a dead-slow connection
         a.add("--disable-ipv6=true");      // avoid slow IPv6 fallbacks on mobile networks
         a.add("--user-agent=DbWorld-Android/3.0");
-        // Certificate validation is OFF: aria2 on Android has no access to the system CA
-        // store, and the app already permits cleartext to its own CDN. To validate instead,
-        // ship a cacert.pem and add --ca-certificate=<path> + --check-certificate=true.
-        a.add("--check-certificate=false");
+        // The native child cannot read Android's trust store directly.
+        a.add("--ca-certificate=" + certificateBundle.getAbsolutePath());
+        a.add("--check-certificate=true");
         // Persistence across process death
         a.add("--save-session=" + sessionFile.getAbsolutePath());
         a.add("--save-session-interval=30");
         a.add("--auto-save-interval=20");
-        if (sessionFile.exists() && sessionFile.length() > 0) {
-            a.add("--input-file=" + sessionFile.getAbsolutePath());
-        }
+        // The metadata store is the authoritative queue. Reconstruct paused entries from it,
+        // then apply user/network/battery policy before any bytes transfer. Older session files
+        // can reference public files that this version must never overwrite.
         // Lifecycle + logging.
         // NOTE: --stop-with-process is intentionally NOT used. On Android its parent-liveness
         // check misbehaves and aria2 self-terminates ~1-2s after start (killing the RPC server).
-        // The foreground service keeps our process alive instead; a rare orphaned idle aria2 is
-        // reused via the pingOk() check on next launch, or reaped by the OS.
+        // Service/job ownership shuts the child down. Any orphan found after abrupt process
+        // death is stopped before starting a fresh, paused metadata queue.
         a.add("--daemon=false");
         a.add("--enable-color=false");
         a.add("--console-log-level=warn"); // errors/warnings only (bump to info to debug)
@@ -164,8 +175,39 @@ final class Aria2Daemon {
         return a;
     }
 
+    private void writeSystemCertificates() throws Exception {
+        javax.net.ssl.TrustManagerFactory factory = javax.net.ssl.TrustManagerFactory.getInstance(
+                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+        factory.init((java.security.KeyStore) null);
+        StringBuilder pem = new StringBuilder();
+        for (javax.net.ssl.TrustManager manager : factory.getTrustManagers()) {
+            if (!(manager instanceof javax.net.ssl.X509TrustManager)) continue;
+            for (java.security.cert.X509Certificate certificate :
+                    ((javax.net.ssl.X509TrustManager) manager).getAcceptedIssuers()) {
+                pem.append("-----BEGIN CERTIFICATE-----\n");
+                String encoded = android.util.Base64.encodeToString(certificate.getEncoded(), android.util.Base64.NO_WRAP);
+                for (int start = 0; start < encoded.length(); start += 64) {
+                    pem.append(encoded, start, Math.min(start + 64, encoded.length())).append('\n');
+                }
+                pem.append("-----END CERTIFICATE-----\n");
+            }
+        }
+        if (pem.length() == 0) throw new java.io.IOException("No platform certificate authorities available");
+        android.util.AtomicFile file = new android.util.AtomicFile(certificateBundle);
+        FileOutputStream output = null;
+        try {
+            output = file.startWrite();
+            output.write(pem.toString().getBytes(StandardCharsets.US_ASCII));
+            output.getFD().sync();
+            file.finishWrite(output);
+        } catch (Exception e) {
+            if (output != null) file.failWrite(output);
+            throw e;
+        }
+    }
+
     /**
-     * Drains the merged stdout/stderr to logcat. This is not just diagnostics — a child
+     * Drains the merged stdout/stderr to logcat. This is not just diagnostics: a child
      * process whose output pipe fills without a reader will block, so we must consume it.
      */
     private void drainLogs(Process p) {
@@ -188,7 +230,7 @@ final class Aria2Daemon {
         long deadline = SystemClock.uptimeMillis() + timeoutMs;
         while (SystemClock.uptimeMillis() < deadline) {
             if (pingOk()) return true;
-            if (!isProcessAlive()) return false; // crashed on startup — stop waiting
+            if (!isProcessAlive()) return false; // Crashed on startup.
             try { Thread.sleep(150); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;

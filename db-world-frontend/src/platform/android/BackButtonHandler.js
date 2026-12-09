@@ -1,55 +1,45 @@
 import { useEffect, useRef } from 'react';
 import { App } from '@capacitor/app';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useNavigationType } from 'react-router-dom';
 import { notify } from '@shared/notify';
 import Constants from '@shared/constants';
 import { runBackInterceptors } from './backInterceptors';
+import { createAppHistory, parentRoute } from './backNavigation';
 
-// Root routes where Back should EXIT the app (double-press) instead of navigating.
-const EXIT_ROUTES = new Set([
-  Constants.DB_WORLD_HOME_ROUTE,
-  Constants.LOGIN_ROUTE,
-]);
+const ROOTS = new Set([Constants.DB_WORLD_HOME_ROUTE, Constants.LOGIN_ROUTE]);
 
-const BackButtonHandler = () => {
+export default function BackButtonHandler() {
   const navigate = useNavigate();
   const location = useLocation();
-
-  // The native listener is registered once; read live values through refs so it
-  // always sees the CURRENT route (not the one captured at registration time).
-  const locationRef = useRef(location);
-  locationRef.current = location;
-  const lastFiredRef = useRef(0);
-  const exitArmedRef = useRef(false);
+  const navigationType = useNavigationType();
+  const history = useRef(null);
+  if (!history.current) history.current = createAppHistory(location);
+  history.current.observe(location, navigationType);
+  const armedAt = useRef(null);
 
   useEffect(() => {
-    let cleanup;
+    let disposed = false;
+    let listener;
     App.addListener('backButton', () => {
-      // Gesture-nav can fire the event twice in quick succession — dedupe.
-      const now = Date.now();
-      if (now - lastFiredRef.current < 450) return;
-      lastFiredRef.current = now;
-
-      // An open overlay owns the press: closing the auth modal must not also navigate the
-      // page behind it away.
-      if (runBackInterceptors()) return;
-
-      const path = locationRef.current.pathname;
-      if (EXIT_ROUTES.has(path)) {
-        // Double-press to exit from the home/login screen.
-        if (exitArmedRef.current) { App.exitApp(); return; }
-        exitArmedRef.current = true;
-        notify.message('Press back again to exit', { duration: 2000 });
-        setTimeout(() => { exitArmedRef.current = false; }, 2000);
-      } else {
-        navigate(-1);
+      if (disposed || runBackInterceptors()) return;
+      const path = history.current.current.pathname;
+      if (!ROOTS.has(path)) {
+        armedAt.current = null;
+        if (history.current.back()) navigate(-1);
+        else navigate(parentRoute(path, Constants.DB_WORLD_HOME_ROUTE), { replace: true });
+        return;
       }
-    }).then((l) => { cleanup = l; });
-
-    return () => { cleanup?.remove?.(); };
+      const now = Date.now();
+      if (armedAt.current !== null && now - armedAt.current <= 2000) {
+        armedAt.current = null;
+        // Keep the task recoverable from Recents, matching modern Android root Back.
+        App.minimizeApp().catch(() => notify.error('Could not send the app to the background.'));
+        return;
+      }
+      armedAt.current = now;
+      notify.message('Press back again to send app to background', { duration: 2000 });
+    }).then((handle) => { if (disposed) handle.remove(); else listener = handle; }).catch(() => {});
+    return () => { disposed = true; listener?.remove(); };
   }, [navigate]);
-
   return null;
-};
-
-export default BackButtonHandler;
+}

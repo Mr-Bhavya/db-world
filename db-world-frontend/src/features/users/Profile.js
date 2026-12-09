@@ -28,6 +28,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import Constants from '@shared/constants';
 import BiometricSetting from '@features/auth/BiometricSetting';
+import PermissionCenter from '@shared/components/PermissionCenter';
 import BiometricDevicesSection from '@features/auth/BiometricDevicesSection';
 import ActiveSessionsDialog from '@features/auth/ActiveSessionsDialog';
 import DeleteAccountDialog from '@features/auth/DeleteAccountDialog';
@@ -715,6 +716,7 @@ const Profile = () => {
                     Where you&apos;re signed in
                   </Button>
                   <BiometricSetting />
+                  <PermissionCenter />
 
                   {/* Separated from the rest: this one is destructive and should not sit flush
                       against the everyday actions. */}

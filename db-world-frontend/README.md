@@ -122,6 +122,67 @@ npm run cap:sync
 
 Capacitor plugins in use: `@capacitor/app`, `@capacitor/browser`, `@capacitor/filesystem`, `@capacitor/geolocation`, `@capacitor/haptics`, `@capacitor/push-notifications`, `@capacitor/status-bar`, `@capacitor/screen-orientation`, `@capacitor-community/screen-brightness`, `@capgo/capacitor-native-biometric`, `capacitor-video-player`, plus a custom `AppUpdate` plugin (in-app APK self-update).
 
+### Android appearance and privacy
+
+- Normal screens show the status and navigation bars. `NativeAppearance` paints the inset surface,
+  including on Android 15 where status-bar colors are no longer honored. Icon brightness is chosen
+  from the surface color, not only the app's global theme.
+- Cinema uses its neutral background or the current Home artwork color. Leaving Cinema restores
+  the destination's theme. Only player routes use immersive mode.
+- Insets are applied once by the native window, including display cutouts and the keyboard.
+  Do not add a second native status-bar spacer to individual web screens.
+- App privacy locking and biometric account sign-in are separate settings. New installations and
+  guests must not be forced through the privacy lock. Privacy preferences are stored natively and
+  excluded from backup with the rest of the app data.
+- App-owned permission explanations and recovery dialogs use the shared `SheetDialog` pattern.
+  Android permission, biometric and special-access settings screens remain system-owned.
+
+Native Java changes require a newly built APK. A web-only live update cannot register a new
+Capacitor plugin or update manifest permissions.
+
+### Android downloads and permission settings
+
+- Transfers belong to the native service rather than the Activity or WebView. Home and normal
+  navigation do not cancel the queue. Notification actions can pause, resume or cancel transfers.
+- aria2 writes into app-private staging. Completed files publish transactionally into
+  `Downloads/Db-world` using MediaStore on Android 10 and newer, without all-files access.
+  Older Android versions request legacy storage permission when needed.
+- Staging and publication can temporarily need twice the final file size. Free-space failures are
+  reported and retry preserves eligible partial transfers. SHA-256 verification is available when
+  the download request supplies a checksum; downloads without one are not labeled verified.
+- Notifications are optional. Profile and Downloads expose permission/reliability bottom sheets,
+  including notification channels, approximate weather location, battery settings and privacy lock.
+- Manual pauses stay paused. Interrupted transfers can recover through the sticky service or a
+  constrained JobScheduler job after reboot/package update. Recovery is delayed and OS-dependent;
+  force-stop requires reopening the app. No data-sync foreground service is started directly at boot.
+- Wi-Fi-only uses unmetered networking. Battery saver or an unplugged battery at or below 15 percent
+  pauses transfers. Foreground transfers and recovery jobs also respect execution time limits.
+- Existing completed public files remain available when accessible. Incomplete legacy public-path
+  transfers show an explanatory failure and can retry using private staging. Old public partials
+  are not automatically moved or deleted.
+
+### Device release checks
+
+Release blocker from ADB testing (2026-12-09, Samsung SM-S721B, Android 17): starting a controlled
+download twice stopped the foreground service before any network request, leaving the queue
+paused with "Download service interrupted. Recovery is scheduled." Background continuation and
+reboot recovery are not verified. Do not release until startup is fixed and these checks pass.
+Fresh-install privacy-off behavior and direct MediaStore document publication passed on that device.
+
+Unit tests and compilation cannot certify Android lifecycle behavior. Before release, exercise
+these scenarios on Android 11 through 15, with both gesture and three-button navigation:
+
+| Area | Scenarios and expected result |
+| --- | --- |
+| First launch | Fresh install, clear data and reinstall: no forced device-owner prompt; permission dismissal is respected |
+| Privacy | Enable lock, cancel a scan, lock out, sign out, switch accounts, then test each background timeout |
+| Permissions | Deny notifications, permanently deny location, grant approximate location only, change settings and return |
+| Storage | Save to `Downloads/Db-world`, exhaust space during transfer/publication, retry, and open the resulting content URI |
+| Transfers | Home, screen off, recent-app removal, network changes, battery saver, process death and reboot |
+| Restrictions | Android force-stop must not be represented as recoverable until the user opens the app again |
+| Navigation | Cold notification/deep-link entry, Back with an open sheet, root Back, and return from playback/PiP |
+| Appearance | Light/dark themes, admin theme, Cinema artwork changes, cutouts, rotation, keyboard and fullscreen restoration |
+
 ---
 
 ## Linting and Tests

@@ -24,7 +24,7 @@ import PrivateRoute from '@features/auth/PrivateRoute';
 import BackButtonHandler from '@platform/android/BackButtonHandler.js';
 import CssBaseline from '@mui/material/CssBaseline';
 import { Box, createTheme, ThemeProvider, useMediaQuery } from '@mui/material';
-import { StatusBar } from '@capacitor/status-bar';
+import NativeSystemBars from '@platform/android/NativeSystemBars';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { CategoryProvider } from '@features/cinema/navbar/CategoryContext.js';
@@ -38,7 +38,7 @@ import AppUpdateGate from '@shared/appupdate/AppUpdateGate';
 import PushBootstrap from '@shared/push/PushBootstrap';
 import DeviceCheckInBootstrap from '@shared/device/DeviceCheckInBootstrap';
 import InstallAppPrompt from '@shared/components/InstallAppPrompt';
-import PermissionOnboardingGate, { PERMISSIONS_ONBOARDED_KEY } from '@shared/components/PermissionOnboardingGate';
+import PermissionOnboardingGate from '@shared/components/PermissionOnboardingGate';
 import BiometricGate from '@features/auth/BiometricGate';
 import BiometricEnrollPrompt from '@features/auth/BiometricEnrollPrompt';
 import AppLockGate from '@features/auth/AppLockGate';
@@ -388,45 +388,8 @@ const ThemedApp = () => {
     ));
 
   useEffect(() => {
-    let timeoutId;
-    let resumeListener;
-    let stateListener;
-
-    const hideNativeStatusBar = async () => {
-      if (!Capacitor.isNativePlatform()) return;
-      try { await StatusBar.hide(); } catch { /* ignore */ }
-    };
-
-    const init = async () => {
-      try {
-        if (Capacitor.getPlatform() === 'android') {
-          await hideNativeStatusBar();
-          // On the very first launch the rationale screen (PermissionOnboardingGate) drives the
-          // initial permission request; only auto-ensure once that has been shown, so the raw
-          // system prompt doesn't pre-empt the explanation.
-          if (localStorage.getItem(PERMISSIONS_ONBOARDED_KEY)) {
-            try { await DbWorldDownload.ensurePermissions(); } catch { /* ignore */ }
-          }
-          try { resumeListener = await CapacitorApp.addListener('resume', hideNativeStatusBar); } catch { /* ignore */ }
-          try {
-            stateListener = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-              if (isActive) hideNativeStatusBar();
-            });
-          } catch { /* ignore */ }
-        }
-        timeoutId = setTimeout(() => setLoading(false), 1000);
-      } catch {
-        setLoading(false);
-      }
-    };
-
-    init();
-
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      resumeListener?.remove?.();
-      stateListener?.remove?.();
-    };
+    const timeoutId = setTimeout(() => setLoading(false), 1000);
+    return () => clearTimeout(timeoutId);
   }, []);
 
   useEffect(() => {
@@ -464,6 +427,7 @@ const ThemedApp = () => {
               shows black rather than the native layer behind the WebView. */}
           <div style={{ background: overlayOpen ? '#000' : 'transparent' }}>
             <AppLockGate />
+            <NativeSystemBars />
             <BackButtonHandler />
             <AppUpdateGate />
             <PushBootstrap />

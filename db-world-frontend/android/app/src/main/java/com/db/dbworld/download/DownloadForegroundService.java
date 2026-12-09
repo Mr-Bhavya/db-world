@@ -22,28 +22,25 @@ import androidx.core.app.ServiceCompat;
 import com.db.dbworld.MainActivity;
 
 /**
- * Foreground service that keeps the app process — and therefore the embedded aria2c child
- * process — alive AND awake while downloads run. aria2 does the downloading; this service stops
- * Android from freezing/killing those transfers when the app is backgrounded, the screen is off,
- * or the device is in Doze / battery-saver.
- *
- * It holds a PARTIAL_WAKE_LOCK + Wi-Fi lock while active (the fix for "download stops on its own
- * but still shows downloading") and handles Android 14/15's ~6h dataSync foreground-service
- * runtime cap via {@link #onTimeout}: it asks the plugin to pause everything (aria2 persists
- * partials, so they resume later) and stands down instead of being ANR-killed.
- *
- * Started only from foreground entry points (a user tap / app resume) — never from the background
- * — so it can't throw the ForegroundServiceStartNotAllowed exception that used to wedge launch.
+ * Owns active and queued transfers independently of the Activity. Sticky restarts recover the
+ * durable queue where Android permits them; boot recovery runs through JobScheduler instead.
+ * Timeouts save interrupted state and release resources without claiming completion.
  */
 public class DownloadForegroundService extends Service {
 
-    public static final String CHANNEL_ID = "dbworld_downloads";
+    public static final String CHANNEL_ID = "dbworld_downloads_active";
+    public static final String COMPLETED_CHANNEL = "dbworld_downloads_completed";
+    public static final String FAILED_CHANNEL = "dbworld_downloads_failed";
     private static final int    NOTIF_ID   = 2999;
     private static final String LOCK_TAG   = "dbworld:downloads";
 
     public static final String EXTRA_ACTIVE_COUNT = "activeCount";
 
-    private static boolean running = false;
+    private static volatile boolean running = false;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable budgetTimeout = this::handleTimeout;
+    private boolean timeoutScheduled;
+    private boolean interruptionReported;
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock  wifiLock;
@@ -58,6 +55,15 @@ public class DownloadForegroundService extends Service {
         } else {
             context.startService(intent);
         }
+
+    }
+
+    static void action(Context context, Intent action) {
+        Intent service = new Intent(context, DownloadForegroundService.class);
+        service.putExtra("action", action.getStringExtra("action"));
+        service.putExtra("gid", action.getStringExtra("gid"));
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service);
+        else context.startService(service);
     }
 
     public static void stop(Context context) {
@@ -65,7 +71,7 @@ public class DownloadForegroundService extends Service {
     }
 
     /**
-     * Updates the ongoing notification's item count WITHOUT touching the service lifecycle — safe
+     * Updates the ongoing notification's item count without touching the service lifecycle, safe
      * to call from a background thread (the poller), unlike {@link #start} which would try to
      * bring the service to the foreground and can be blocked in the background on Android 12+.
      */
@@ -96,16 +102,22 @@ public class DownloadForegroundService extends Service {
             }
             running = true;
             acquireLocks();
+            if (!timeoutScheduled) {
+                timeoutScheduled = true;
+                handler.postDelayed(budgetTimeout, java.util.concurrent.TimeUnit.HOURS.toMillis(5));
+            }
+            DownloadEngine engine = DownloadEngine.get(this);
+            engine.start();
+            if (intent != null && intent.hasExtra("action")) engine.handleNotifAction(intent);
         } catch (Exception e) {
-            // e.g. ForegroundServiceStartNotAllowed / DidNotStartInTime — stand down cleanly
-            // rather than let the system ANR-kill the whole app. aria2 keeps downloading while
-            // the process lives; if the process dies, downloads resume on next launch.
+            // Restricted starts must not leave the child transferring without service ownership.
             android.util.Log.w("aria2", "startForeground failed: " + e.getMessage());
+            interruptionReported = true;
+            DownloadEngine.get(this).interrupt("Android restricted background downloads. Open the app to resume.");
             stopInternal(true);
+            return START_NOT_STICKY;
         }
-        // NOT_STICKY: aria2's engine lives in the Activity-scoped plugin, so a headless sticky
-        // restart couldn't actually download. Persisted session resumes on next app launch.
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     /** Android 14 (API 34) timeout callback. */
@@ -117,11 +129,8 @@ public class DownloadForegroundService extends Service {
     public void onTimeout(int startId, int fgsType) { handleTimeout(); }
 
     private void handleTimeout() {
-        try {
-            Intent i = new Intent(DbWorldDownloadPlugin.ACTION_NOTIF).setPackage(getPackageName());
-            i.putExtra("action", "PAUSE_ALL");
-            sendBroadcast(i); // plugin pauses all + saves the session
-        } catch (Exception ignored) {}
+        interruptionReported = true;
+        DownloadEngine.get(this).interrupt("Android background time limit reached. Recovery is scheduled; open the app to resume now.");
         stopInternal(true);
     }
 
@@ -131,11 +140,14 @@ public class DownloadForegroundService extends Service {
 
     @Override
     public void onDestroy() {
+        if (!interruptionReported) DownloadEngine.get(this).interrupt("Download service interrupted. Recovery is scheduled.");
         stopInternal(false);
         super.onDestroy();
     }
 
     private void stopInternal(boolean selfStop) {
+        handler.removeCallbacks(budgetTimeout);
+        timeoutScheduled = false;
         releaseLocks();
         running = false;
         try {
@@ -153,7 +165,7 @@ public class DownloadForegroundService extends Service {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, LOCK_TAG);
                 wakeLock.setReferenceCounted(false);
             }
-            if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
+            if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(java.util.concurrent.TimeUnit.HOURS.toMillis(5));
 
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wifiLock == null && wm != null) {
@@ -181,6 +193,12 @@ public class DownloadForegroundService extends Service {
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
+            if (nm != null) {
+                nm.createNotificationChannel(new NotificationChannel(COMPLETED_CHANNEL,
+                        "Completed downloads", NotificationManager.IMPORTANCE_DEFAULT));
+                nm.createNotificationChannel(new NotificationChannel(FAILED_CHANNEL,
+                        "Failed downloads", NotificationManager.IMPORTANCE_DEFAULT));
+            }
         }
     }
 
@@ -205,8 +223,7 @@ public class DownloadForegroundService extends Service {
         Intent intent = new Intent(ctx, MainActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.putExtra("openDownloads", true);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getActivity(ctx, 1001, intent, flags);
     }
 }

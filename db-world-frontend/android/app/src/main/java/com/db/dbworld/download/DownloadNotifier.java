@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -24,9 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * its own, so the plugin's 1 Hz poller drives these from live RPC status; completion/error swap
  * the ongoing progress notification for a dismissible one.
  *
- * All entries use {@link DownloadForegroundService#CHANNEL_ID} and are standalone (not grouped),
- * so a paused or finished notification persists even after the foreground service stops.
- * Action taps are delivered as {@link DbWorldDownloadPlugin#ACTION_NOTIF} broadcasts.
+ * Active, completed and failed entries have separate channels. Explicit notification action
+ * broadcasts target a manifest receiver and do not require a plugin or Activity instance.
  */
 final class DownloadNotifier {
 
@@ -43,6 +41,7 @@ final class DownloadNotifier {
     @SuppressLint("MissingPermission") // POST_NOTIFICATIONS is declared + requested by the plugin
     static void showProgress(Context ctx, String gid, String title, String status,
                              int progress, long speed, long done, long total) {
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return;
         DownloadForegroundService.ensureChannel(ctx);
 
         boolean running = "running".equals(status);
@@ -56,7 +55,7 @@ final class DownloadNotifier {
         if (!running) SPEED.remove(gid); // a resumed download starts its average afresh
         long eta = (running && smooth > 0 && sized && total > done) ? (total - done) / smooth : -1;
 
-        // Line 1 (both views): what is happening and how long is left — the two things a glance needs.
+        // Both views lead with state and estimated time remaining.
         String headline;
         if (paused)                       headline = "Paused" + (sized ? " · " + pct + "%" : "");
         else if (!running)                headline = "Queued";
@@ -100,7 +99,7 @@ final class DownloadNotifier {
         else if (paused)  b.addAction(action(ctx, gid, "RESUME", android.R.drawable.ic_media_play,  "Resume"));
         b.addAction(action(ctx, gid, "CANCEL", android.R.drawable.ic_menu_close_clear_cancel, "Cancel"));
 
-        NotificationManagerCompat.from(ctx).notify(notifId(gid), b.build());
+        notifySafely(ctx, gid, b);
     }
 
     private static RemoteViews progressView(Context ctx, String title, String text, String sub,
@@ -118,10 +117,11 @@ final class DownloadNotifier {
 
     @SuppressLint("MissingPermission")
     static void showComplete(Context ctx, String gid, String title, long total) {
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return;
         SPEED.remove(gid);
         DownloadForegroundService.ensureChannel(ctx);
         String text = "Download complete" + (total > 0 ? " · " + fmtBytes(total) : "") + " · Tap to open";
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, DownloadForegroundService.CHANNEL_ID)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, DownloadForegroundService.COMPLETED_CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -131,24 +131,31 @@ final class DownloadNotifier {
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(openDownloads(ctx));
-        NotificationManagerCompat.from(ctx).notify(notifId(gid), b.build());
+        notifySafely(ctx, gid, b);
     }
 
     @SuppressLint("MissingPermission")
     static void showError(Context ctx, String gid, String title) {
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return;
         SPEED.remove(gid);
         DownloadForegroundService.ensureChannel(ctx);
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, DownloadForegroundService.CHANNEL_ID)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, DownloadForegroundService.FAILED_CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setContentTitle(title)
-                .setContentText("Download failed — tap Retry")
+                .setContentText("Download failed. Tap Retry")
                 .setColor(themeColor(ctx))
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(openDownloads(ctx))
                 .addAction(action(ctx, gid, "RETRY", android.R.drawable.ic_popup_sync, "Retry"));
-        NotificationManagerCompat.from(ctx).notify(notifId(gid), b.build());
+        notifySafely(ctx, gid, b);
+    }
+
+    @SuppressLint("MissingPermission")
+    private static void notifySafely(Context ctx, String gid, NotificationCompat.Builder notification) {
+        try { NotificationManagerCompat.from(ctx).notify(notifId(gid), notification.build()); }
+        catch (SecurityException e) { android.util.Log.i("DbWorldDownload", "Download notifications are disabled"); }
     }
 
     static void cancel(Context ctx, String gid) {
@@ -185,11 +192,10 @@ final class DownloadNotifier {
     // ─── helpers ────────────────────────────────────────────────────────────────
 
     private static NotificationCompat.Action action(Context ctx, String gid, String act, int icon, String label) {
-        Intent i = new Intent(DbWorldDownloadPlugin.ACTION_NOTIF).setPackage(ctx.getPackageName());
+        Intent i = new Intent(ctx, DownloadActionReceiver.class).setAction(DbWorldDownloadPlugin.ACTION_NOTIF);
         i.putExtra("gid", gid);
         i.putExtra("action", act);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getBroadcast(ctx, (gid + act).hashCode(), i, flags);
         return new NotificationCompat.Action(icon, label, pi);
     }
@@ -198,8 +204,7 @@ final class DownloadNotifier {
         Intent intent = new Intent(ctx, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("openDownloads", true);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getActivity(ctx, 1002, intent, flags);
     }
 

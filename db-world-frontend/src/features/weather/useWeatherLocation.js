@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
+import { App } from '@capacitor/app';
 
 /**
  * Why a location lookup failed, in terms the UI can actually explain.
@@ -23,6 +24,7 @@ export const LocationError = {
   DENIED: 'denied',
   UNAVAILABLE: 'unavailable',
   TIMEOUT: 'timeout',
+  SERVICES_DISABLED: 'services-disabled',
 };
 
 /** Permission states, matching Capacitor's vocabulary plus an "unknown" for before the probe. */
@@ -79,16 +81,27 @@ const classifyDenial = (error) => {
     : LocationError.DENIED;
 };
 
-const classify = (error) => {
+export const classifyLocationError = (error) => {
   // 1 PERMISSION_DENIED, 2 POSITION_UNAVAILABLE, 3 TIMEOUT — the W3C codes, which Capacitor's web
   // implementation passes straight through.
   switch (error?.code) {
     case 1: return classifyDenial(error);
+    case 'OS-PLUG-GLOC-0003': return LocationError.DENIED;
+    case 'OS-PLUG-GLOC-0008': return LocationError.BLOCKED;
+    case 'OS-PLUG-GLOC-0007':
+    case 'OS-PLUG-GLOC-0009': return LocationError.SERVICES_DISABLED;
     case 2: return LocationError.UNAVAILABLE;
     case 3: return LocationError.TIMEOUT;
+    case 'OS-PLUG-GLOC-0010': return LocationError.TIMEOUT;
     default: return LocationError.UNAVAILABLE;
   }
 };
+
+export function locationPermissionOf(status) {
+  if (status?.location === 'granted' || status?.coarseLocation === 'granted') return LocationPermission.GRANTED;
+  if (String(status?.location).startsWith('prompt') || String(status?.coarseLocation).startsWith('prompt')) return LocationPermission.PROMPT;
+  return status?.location === 'denied' ? LocationPermission.DENIED : LocationPermission.PROMPT;
+}
 
 /**
  * The device's position, asked for at most once without the user's say-so.
@@ -110,6 +123,8 @@ export default function useWeatherLocation() {
   // way out: a cleanup-then-effect cycle (StrictMode's double mount) would otherwise leave the flag
   // stuck false and silently kill every update for the rest of the component's life.
   const mounted = useRef(true);
+  const inFlight = useRef(null);
+  const requestInFlight = useRef(null);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -124,6 +139,8 @@ export default function useWeatherLocation() {
    * instead of the generic "could not pin you down".
    */
   const locate = useCallback(async () => {
+    if (inFlight.current) return inFlight.current;
+    const operation = (async () => {
     setLocating(true);
     setError(null);
     try {
@@ -134,7 +151,7 @@ export default function useWeatherLocation() {
       setPermission(LocationPermission.GRANTED);
       return { coords: next };
     } catch (e) {
-      const reason = classify(e);
+      const reason = classifyLocationError(e);
       if (!mounted.current) return { error: reason };
       setError(reason);
       if (reason === LocationError.DENIED || reason === LocationError.BLOCKED) {
@@ -144,6 +161,10 @@ export default function useWeatherLocation() {
     } finally {
       if (mounted.current) setLocating(false);
     }
+    })();
+    inFlight.current = operation;
+    try { return await operation; }
+    finally { inFlight.current = null; }
   }, []);
 
   /**
@@ -151,13 +172,15 @@ export default function useWeatherLocation() {
    * Same `{ coords } | { error }` contract as {@link locate}.
    */
   const request = useCallback(async () => {
+    if (requestInFlight.current) return requestInFlight.current;
+    const operation = (async () => {
     if (blocker) {
       setError(blocker);
       return { error: blocker };
     }
     if (isNative()) {
       try {
-        const result = await Geolocation.requestPermissions();
+        const result = await Geolocation.requestPermissions({ permissions: ['coarseLocation'] });
         // Coarse is enough for weather, so a coarse-only grant counts as a yes.
         const granted = result.location === 'granted' || result.coarseLocation === 'granted';
         if (!granted) {
@@ -167,19 +190,27 @@ export default function useWeatherLocation() {
           }
           return { error: LocationError.DENIED };
         }
-      } catch {
-        if (mounted.current) setError(LocationError.UNAVAILABLE);
-        return { error: LocationError.UNAVAILABLE };
+      } catch (failure) {
+        const reason = classifyLocationError(failure);
+        if (mounted.current) {
+          setError(reason);
+          if (reason === LocationError.DENIED) setPermission(LocationPermission.DENIED);
+        }
+        return { error: reason };
       }
     }
     return locate();
+    })();
+    requestInFlight.current = operation;
+    try { return await operation; }
+    finally { requestInFlight.current = null; }
   }, [blocker, locate]);
 
   // Probe on mount, and resolve a position only for someone who has already said yes.
   useEffect(() => {
     let cancelled = false;
 
-    (async () => {
+    const probe = async () => {
       if (blocker) {
         setPermission(LocationPermission.DENIED);
         setError(blocker);
@@ -190,9 +221,7 @@ export default function useWeatherLocation() {
       try {
         const status = await Geolocation.checkPermissions();
         // "prompt-with-rationale" is Android's "ask again" state — still a prompt, not a refusal.
-        state = String(status?.location ?? '').startsWith('prompt')
-          ? LocationPermission.PROMPT
-          : status.location;
+        state = locationPermissionOf(status);
       } catch {
         // Firefox has no Permissions API entry for geolocation and throws here. Unknown is not
         // denied: fall back to prompting, which is the honest default.
@@ -202,9 +231,17 @@ export default function useWeatherLocation() {
       if (cancelled || !mounted.current) return;
       setPermission(state);
       if (state === LocationPermission.GRANTED) locate();
-    })();
+      else setCoords(null);
+    };
+    probe();
+    let disposed = false;
+    let listener;
+    if (isNative()) {
+      App.addListener('appStateChange', ({ isActive }) => { if (isActive) probe(); })
+        .then((handle) => { if (disposed) handle.remove(); else listener = handle; }).catch(() => {});
+    }
 
-    return () => { cancelled = true; };
+    return () => { cancelled = true; disposed = true; listener?.remove(); };
   }, [blocker, locate]);
 
   return {

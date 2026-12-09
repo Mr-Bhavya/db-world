@@ -22,6 +22,7 @@ export const darkTokens = {
   tealGlow:         'rgba(13,148,136,0.20)',
   sidebar:          '#000000',
   topbar:           '#000000',
+  cinemaBg:         '#141414',
   adminBg:          '#000000',
   main:             '#000000',   // AdminLayout alias
   hoverBg:          'rgba(255,255,255,0.05)', // AdminLayout alias
@@ -64,6 +65,7 @@ export const lightTokens = {
   tealGlow:         'rgba(13,148,136,0.12)',
   sidebar:          '#ffffff',
   topbar:           '#ffffff',
+  cinemaBg:         '#141414',
   adminBg:          '#f8fafc',
   main:             '#f8fafc',
   hoverBg:          'rgba(0,0,0,0.04)',
@@ -158,6 +160,27 @@ export const getTealOutlinedBtn = (T) => ({
 });
 
 export const TEAL_OUTLINED_BTN = getTealOutlinedBtn(darkTokens);
+
+export const getSettingsControlSx = (T) => ({
+  '& .MuiButton-root': {
+    minHeight: (theme) => theme.spacing(5.5),
+    color: T.text,
+    '&:hover': { bgcolor: T.sidebar },
+    '&.Mui-focusVisible': {
+      outlineStyle: 'solid',
+      outlineWidth: (theme) => theme.spacing(0.25),
+      outlineOffset: (theme) => theme.spacing(0.25),
+      outlineColor: T.text,
+    },
+  },
+  '& .MuiButton-containedPrimary': {
+    bgcolor: T.actionPrimary,
+    color: T.actionOnPrimary,
+    '&:hover': { bgcolor: T.actionPrimaryHover },
+  },
+  '& .MuiFormControlLabel-root': { minHeight: (theme) => theme.spacing(5.5) },
+  '& .MuiRadio-root.Mui-checked': { color: T.text },
+});
 
 // ─── Re-export context hooks so components import from one place ──────────────
 export { ThemeTokensProvider, AdminThemeProvider, useThemeMode, useT, getActiveThemeMode } from './ThemeContext';

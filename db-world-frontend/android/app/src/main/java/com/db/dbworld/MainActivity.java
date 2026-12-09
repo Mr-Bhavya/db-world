@@ -2,12 +2,16 @@ package com.db.dbworld;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.db.dbworld.appupdate.AppUpdatePlugin;
 import com.db.dbworld.appupdate.LiveUpdateRecovery;
@@ -20,7 +24,9 @@ import com.getcapacitor.PluginHandle;
 
 public class MainActivity extends BridgeActivity {
 
-    private final Handler immersiveHandler = new Handler(Looper.getMainLooper());
+    private int systemBarColor = Color.BLACK;
+    private boolean darkSystemBarIcons;
+    private boolean immersive;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -30,8 +36,19 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(VaultCryptoPlugin.class);
         registerPlugin(NativePlayerPlugin.class);
+        registerPlugin(NativeAppearancePlugin.class);
         super.onCreate(savedInstanceState);
-        setImmersiveMode();
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        View content = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets keyboard = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(immersive ? 0 : bars.left, immersive ? 0 : bars.top,
+                    immersive ? 0 : bars.right, Math.max(immersive ? 0 : bars.bottom, keyboard.bottom));
+            return WindowInsetsCompat.CONSUMED;
+        });
+        applySystemBars();
         handleOpenDownloads(getIntent());
         maybeStartHdrProbe(getIntent());
     }
@@ -63,7 +80,8 @@ public class MainActivity extends BridgeActivity {
     // PHASE-0 THROWAWAY — remove after Phase 0. Proves the native SurfaceView + hidden-but-alive
     // WebView model. Launch: adb shell am start -n com.db.dbworld/.MainActivity -e hdrProbe "<hdr10-url>"
     private void maybeStartHdrProbe(Intent intent) {
-        if (intent == null) return;
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0
+                || intent == null) return;
         String url = intent.getStringExtra("hdrProbe");
         if (url == null || url.isEmpty()) return;
         final android.webkit.WebView wv = getBridge().getWebView();
@@ -76,7 +94,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
-        setImmersiveMode();
+        applySystemBars();
     }
 
     /** Forward PiP enter/exit to the hybrid player so it can hide/show the React overlay. */
@@ -100,32 +118,36 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) setImmersiveMode();
+        if (hasFocus) applySystemBars();
     }
 
-    /**
-     * IMMERSIVE (not STICKY): the first edge-swipe only reveals the system bars without
-     * sending a back-key event to the app. The back event fires only on the *second*
-     * gesture while bars are visible — giving the expected "first swipe shows bars,
-     * second swipe navigates" UX. The listener auto-rehides after 3 s of inactivity.
-     */
+    public void setSystemBars(int color, boolean darkIcons, boolean fullscreen) {
+        systemBarColor = color;
+        darkSystemBarIcons = darkIcons;
+        immersive = fullscreen;
+        applySystemBars();
+    }
+
     @SuppressWarnings("deprecation")
-    private void setImmersiveMode() {
-        immersiveHandler.removeCallbacksAndMessages(null);
-        View decorView = getWindow().getDecorView();
-        decorView.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE);
-        decorView.setOnSystemUiVisibilityChangeListener(visibility -> {
-            if ((visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
-                // bars became visible — schedule auto-rehide after 3 s
-                immersiveHandler.removeCallbacksAndMessages(null);
-                immersiveHandler.postDelayed(this::setImmersiveMode, 3000);
-            }
-        });
+    private void applySystemBars() {
+        View content = findViewById(android.R.id.content);
+        if (content == null) return;
+        // Android 15 draws transparent bars over this inset surface instead of honoring bar colors.
+        content.setBackgroundColor(immersive ? Color.TRANSPARENT : systemBarColor);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(darkSystemBarIcons);
+        controller.setAppearanceLightNavigationBars(darkSystemBarIcons);
+        controller.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        if (immersive) controller.hide(WindowInsetsCompat.Type.systemBars());
+        else controller.show(WindowInsetsCompat.Type.systemBars());
+        ViewCompat.requestApplyInsets(content);
     }
 }
