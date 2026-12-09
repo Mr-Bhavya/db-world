@@ -17,7 +17,6 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.codec.DecodingException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientException;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
@@ -48,6 +47,18 @@ public class RecordEditorialAiService {
             paraphrase them. Do not repeat the supplied synopsis or use promotional
             language. Keep the result factual, spoiler-light, and specific to this title.
             """;
+    // Ollama structured output: constrains the model to this JSON shape and stops cleanly at the
+    // closing brace (plain "json" mode lets small models emit whitespace until num_predict).
+    private static final Map<String, Object> RESPONSE_SCHEMA = Map.of(
+            "type", "object",
+            "properties", Map.of(
+                    "editorialNote", Map.of("type", "string"),
+                    "verdict", Map.of("type", "string",
+                            "enum", List.of("WORTH_WATCHING", "MAY_ENJOY", "SKIP_FOR_NOW", "NOT_ENOUGH_DATA")),
+                    "qualityScore", Map.of("type", "integer"),
+                    "bestFor", Map.of("type", "string"),
+                    "considerations", Map.of("type", "string")),
+            "required", List.of("editorialNote", "verdict", "qualityScore", "bestFor", "considerations"));
 
     private final CatalogService catalogService;
     private final RecordRepository recordRepository;
@@ -97,20 +108,14 @@ public class RecordEditorialAiService {
         }
     }
 
-    @Transactional
+    /**
+     * Deliberately not transactional: the Ollama call can take minutes, and holding a pooled
+     * connection for that long starves the pool and trips Hikari leak detection. The record is
+     * re-read right before saving so concurrent admin edits are not overwritten.
+     */
     public RecordDto generate(Long recordId, boolean overwrite) {
         RecordDto record = catalogService.getRecord(recordId);
-        RecordEntity entity = recordRepository.findById(recordId)
-                .orElseThrow(() -> new EntityNotFoundException("Record not found: " + recordId));
-
-        if (!overwrite
-                && "MANUAL".equalsIgnoreCase(entity.getEditorialSource())
-                && entity.getEditorialNote() != null
-                && !entity.getEditorialNote().isBlank()) {
-            throw new DbWorldException(
-                    HttpStatus.CONFLICT,
-                    "This record has manually written editorial content. Confirm regeneration to replace it.");
-        }
+        ensureReplaceable(loadEntity(recordId), overwrite);
 
         List<UserReviewDto> reviews = reviewService.getByRecord(recordId, null);
         String prompt = buildPrompt(record, reviews);
@@ -130,6 +135,8 @@ public class RecordEditorialAiService {
                     """.formatted(prompt));
         }
 
+        RecordEntity entity = loadEntity(recordId);
+        ensureReplaceable(entity, overwrite);
         entity.setEditorialNote(generated.editorialNote());
         entity.setEditorialSource("AI");
         entity.setEditorialModel(model());
@@ -146,6 +153,22 @@ public class RecordEditorialAiService {
         return catalogService.getRecord(recordId);
     }
 
+    private RecordEntity loadEntity(Long recordId) {
+        return recordRepository.findById(recordId)
+                .orElseThrow(() -> new EntityNotFoundException("Record not found: " + recordId));
+    }
+
+    private static void ensureReplaceable(RecordEntity entity, boolean overwrite) {
+        if (!overwrite
+                && "MANUAL".equalsIgnoreCase(entity.getEditorialSource())
+                && entity.getEditorialNote() != null
+                && !entity.getEditorialNote().isBlank()) {
+            throw new DbWorldException(
+                    HttpStatus.CONFLICT,
+                    "This record has manually written editorial content. Confirm regeneration to replace it.");
+        }
+    }
+
     private GeneratedEditorial validatedRequest(String prompt) {
         GeneratedEditorial generated = requestEditorial(prompt);
         validate(generated.editorialNote());
@@ -160,7 +183,7 @@ public class RecordEditorialAiService {
             response = webClient.post()
                     .uri(settingsService.getString(ConfigKeys.CINEMA_AI_EDITORIAL_BASE_URL) + "/api/chat")
                     .bodyValue(new OllamaChatRequest(
-                            configuredModel, "json", false,
+                            configuredModel, RESPONSE_SCHEMA, false,
                             List.of(new Message("system", SYSTEM_PROMPT), new Message("user", prompt)),
                             new Options(0.25, 1400)))
                     .retrieve()
@@ -182,10 +205,6 @@ public class RecordEditorialAiService {
                     "Ollama model " + configuredModel + " did not respond within " + timeout + " seconds.", error);
         }
 
-        if (response != null && "length".equals(response.done_reason())) {
-            throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "Ollama model " + configuredModel + " truncated its editorial response; try another model.");
-        }
         if (response == null || response.message() == null
                 || response.message().content() == null || response.message().content().isBlank()) {
             throw new DbWorldException(
@@ -193,6 +212,9 @@ public class RecordEditorialAiService {
                     "Ollama model " + configuredModel + " returned no editorial content; try another model.");
         }
 
+        // A token-limit stop is only fatal when it actually cut the JSON short; small models often
+        // pad a complete object with whitespace until num_predict is reached.
+        boolean truncated = "length".equals(response.done_reason());
         try {
             JsonNode parsed = JSON.readTree(response.message().content());
             if (parsed == null || !parsed.isObject() || !parsed.path("editorialNote").isString()) {
@@ -215,7 +237,9 @@ public class RecordEditorialAiService {
         } catch (JacksonException error) {
             throw new DbWorldException(
                     HttpStatus.UNPROCESSABLE_CONTENT,
-                    "Ollama model " + configuredModel + " returned invalid editorial JSON; no content was saved.",
+                    truncated
+                            ? "Ollama model " + configuredModel + " truncated its editorial response; try another model."
+                            : "Ollama model " + configuredModel + " returned invalid editorial JSON; no content was saved.",
                     error);
         }
     }
@@ -365,7 +389,7 @@ public class RecordEditorialAiService {
 
     private record OllamaChatRequest(
             String model,
-            String format,
+            Object format,
             boolean stream,
             List<Message> messages,
             Options options) {

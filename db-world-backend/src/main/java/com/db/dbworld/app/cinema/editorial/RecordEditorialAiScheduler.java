@@ -41,6 +41,7 @@ public class RecordEditorialAiScheduler {
 
         int generated = 0;
         int failed = 0;
+        String lastFailure = null;
         for (Long id : ids) {
             try {
                 editorialAiService.generate(id, false);
@@ -48,6 +49,8 @@ public class RecordEditorialAiScheduler {
                 summary.count("generated", generated);
             } catch (DbWorldException error) {
                 if (error.getHttpStatus().value() != 422) throw error;
+                lastFailure = error.getMessage();
+                log.warn("Cinema editorial skipped for record {}: {}", id, lastFailure);
                 summary.count("failed", ++failed)
                         .note("Record " + id + " skipped: " + error.getMessage());
             }
@@ -58,7 +61,8 @@ public class RecordEditorialAiScheduler {
         }
         if (failed > 0 && generated == 0) {
             throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "No cinema editorials were saved; all selected responses failed validation.");
+                    "No cinema editorials were saved; all selected responses failed validation. Last error: "
+                            + lastFailure);
         }
     }
 }

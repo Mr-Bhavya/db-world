@@ -103,13 +103,24 @@ class IpoAiAnalysisServiceTest {
     @Test
     void retriesMalformedAndTruncatedResponsesWithoutSavingInvalidOutput() {
         respond("{not json");
-        respond(analysis(",\"confidenceScore\":25"), "length");
+        respond("{\"analysis\":\"Evidence is limited. Evid", "length");
 
         assertThatThrownBy(() -> service.generate("ipo-1"))
                 .isInstanceOf(DbWorldException.class)
                 .hasMessageContaining("truncated");
         assertThat(requests).hasValue(2);
         verify(repository, never()).save(any());
+    }
+
+    @Test
+    void acceptsCompleteJsonEvenWhenTheTokenLimitStoppedTrailingWhitespace() {
+        respond(analysis(",\"confidenceScore\":25") + " ".repeat(200), "length");
+
+        service.generate("ipo-1");
+
+        assertThat(requests).hasValue(1);
+        assertThat(ipo.getAiConfidenceScore()).isEqualTo(25);
+        verify(repository).save(ipo);
     }
 
     @Test

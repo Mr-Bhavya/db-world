@@ -11,7 +11,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.codec.DecodingException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -43,6 +42,16 @@ public class IpoAiAnalysisService {
             Treat GMP and grey-market indicators as unofficial, volatile signals.
             Distinguish strong demand from fundamentals and explicitly mention uncertainty.
             """;
+    // Ollama structured output: constrains the model to this JSON shape and stops cleanly at the
+    // closing brace (plain "json" mode lets small models emit whitespace until num_predict).
+    private static final Map<String, Object> RESPONSE_SCHEMA = Map.of(
+            "type", "object",
+            "properties", Map.of(
+                    "analysis", Map.of("type", "string"),
+                    "view", Map.of("type", "string",
+                            "enum", List.of("APPLY", "CONSIDER", "WAIT", "NOT_ENOUGH_DATA")),
+                    "confidenceScore", Map.of("type", "integer")),
+            "required", List.of("analysis", "view", "confidenceScore"));
 
     private final IpoListingRepository repository;
     private final SettingsService settings;
@@ -57,16 +66,15 @@ public class IpoAiAnalysisService {
         this.webClient = webClient;
     }
 
-    @Transactional
+    /**
+     * Deliberately not transactional: the Ollama call can take minutes, and holding a pooled
+     * connection for that long starves the pool and trips Hikari leak detection.
+     */
     public IpoListingEntity generate(String id) {
-        IpoListingEntity ipo = repository.findById(id)
-                .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
-        IpoListingEntity survivor = ipo.getMergedIntoId() == null
-                ? ipo
-                : repository.findById(ipo.getMergedIntoId())
-                    .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
-
+        IpoListingEntity survivor = survivor(id);
         String prompt = prompt(survivor);
+        // Fingerprint the facts the model actually saw, so later fact changes still mark it stale.
+        String fingerprint = survivor.aiSourceFingerprint();
         Generated result;
         try {
             result = validatedRequest(prompt);
@@ -83,13 +91,24 @@ public class IpoAiAnalysisService {
                     """.formatted(prompt));
         }
 
-        survivor.setAiAnalysis(result.analysis());
-        survivor.setAiView(normaliseView(result.view()));
-        survivor.setAiConfidenceScore(result.confidenceScore());
-        survivor.setAiUpdatedAt(Instant.now());
-        survivor.setAiModel(settings.getString(ConfigKeys.CINEMA_AI_EDITORIAL_MODEL));
-        survivor.setAiSourceFingerprint(survivor.aiSourceFingerprint());
-        return repository.save(survivor);
+        IpoListingEntity current = repository.findById(survivor.getId())
+                .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
+        current.setAiAnalysis(result.analysis());
+        current.setAiView(normaliseView(result.view()));
+        current.setAiConfidenceScore(result.confidenceScore());
+        current.setAiUpdatedAt(Instant.now());
+        current.setAiModel(settings.getString(ConfigKeys.CINEMA_AI_EDITORIAL_MODEL));
+        current.setAiSourceFingerprint(fingerprint);
+        return repository.save(current);
+    }
+
+    private IpoListingEntity survivor(String id) {
+        IpoListingEntity ipo = repository.findById(id)
+                .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
+        return ipo.getMergedIntoId() == null
+                ? ipo
+                : repository.findById(ipo.getMergedIntoId())
+                    .orElseThrow(() -> new DbWorldException(HttpStatus.NOT_FOUND, "IPO not found"));
     }
 
     private Generated validatedRequest(String prompt) {
@@ -123,19 +142,23 @@ public class IpoAiAnalysisService {
                         + "; newest IPOs without analysis first, then stale analysis");
         int generated = 0;
         int failed = 0;
+        String lastFailure = null;
         for (IpoListingEntity ipo : candidates) {
             try {
                 generate(ipo.getId());
                 summary.count("generated", ++generated);
             } catch (DbWorldException error) {
                 if (error.getHttpStatus().value() != 422) throw error;
+                lastFailure = error.getMessage();
+                log.warn("IPO AI analysis skipped for {}: {}", ipo.getId(), lastFailure);
                 summary.count("failed", ++failed)
                         .note("IPO " + ipo.getId() + " skipped: " + error.getMessage());
             }
         }
         if (failed > 0 && generated == 0) {
             throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "No IPO analyses were saved; all selected responses failed validation.");
+                    "No IPO analyses were saved; all selected responses failed validation. Last error: "
+                            + lastFailure);
         }
     }
 
@@ -147,7 +170,7 @@ public class IpoAiAnalysisService {
             response = webClient.post()
                     .uri(settings.getString(ConfigKeys.CINEMA_AI_EDITORIAL_BASE_URL) + "/api/chat")
                     .bodyValue(new ChatRequest(
-                            model, "json", false,
+                            model, RESPONSE_SCHEMA, false,
                             List.of(new Message("system", SYSTEM), new Message("user", prompt)),
                             new Options(0.2, 1400)))
                     .retrieve()
@@ -173,10 +196,9 @@ public class IpoAiAnalysisService {
             throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
                     "Ollama model " + model + " returned no IPO content; try another model.");
         }
-        if ("length".equals(response.done_reason())) {
-            throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "Ollama model " + model + " truncated its IPO response; try another model.");
-        }
+        // A token-limit stop is only fatal when it actually cut the JSON short; small models often
+        // pad a complete object with whitespace until num_predict is reached.
+        boolean truncated = "length".equals(response.done_reason());
         try {
             JsonNode json = JSON.readTree(response.message().content());
             if (json == null || !json.isObject() || !json.path("analysis").isString()) {
@@ -188,8 +210,9 @@ public class IpoAiAnalysisService {
                     json.path("view").asString("NOT_ENOUGH_DATA"),
                     parseConfidenceScore(json));
         } catch (JacksonException error) {
-            throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "Ollama model " + model + " returned invalid IPO JSON; no analysis was saved.", error);
+            throw new DbWorldException(HttpStatus.UNPROCESSABLE_CONTENT, truncated
+                    ? "Ollama model " + model + " truncated its IPO response; try another model."
+                    : "Ollama model " + model + " returned invalid IPO JSON; no analysis was saved.", error);
         }
     }
 
@@ -263,7 +286,7 @@ public class IpoAiAnalysisService {
     }
 
     private record ChatRequest(
-            String model, String format, boolean stream, List<Message> messages, Options options) {}
+            String model, Object format, boolean stream, List<Message> messages, Options options) {}
     private record Message(String role, String content) {}
     private record Options(double temperature, int num_predict) {}
     private record ChatResponse(Message message, String done_reason) {}

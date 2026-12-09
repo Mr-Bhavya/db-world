@@ -133,7 +133,7 @@ class RecordEditorialAiServiceTest {
     @Test
     void retriesShortResponseButDoesNotSaveTruncatedOutput() {
         respond("{\"editorialNote\":\"short\"}", "stop");
-        respond(editorial(",\"qualityScore\":50"), "length");
+        respond("{\"editorialNote\":\"Evidence remains limited. Evidence rem", "length");
 
         assertThatThrownBy(() -> service.generate(1L, false))
                 .isInstanceOf(DbWorldException.class)
@@ -141,6 +141,17 @@ class RecordEditorialAiServiceTest {
         assertThat(requests).hasValue(2);
         verify(repository, never()).save(any());
         verify(publisher, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void acceptsCompleteJsonEvenWhenTheTokenLimitStoppedTrailingWhitespace() {
+        respond(editorial(",\"qualityScore\":50") + "\n".repeat(200), "length");
+
+        service.generate(1L, false);
+
+        assertThat(requests).hasValue(1);
+        assertThat(entity.getAiQualityScore()).isEqualTo(50);
+        verify(repository).save(entity);
     }
 
     @Test
