@@ -41,6 +41,8 @@ import NotificationPanel from '@shared/notifications/NotificationPanel';
 import { useActiveDownloadCount } from '../download-queue/useActiveDownloadCount';
 import useDeviceTier from '../hooks/useDeviceTier';
 import { MOBILE_TOOLBAR_H } from './navMetrics';
+import useSystemBarSurface from '@platform/android/useSystemBarSurface';
+import { SYSTEM_BAR_LAYER } from '@platform/android/systemBarAppearance';
 
 // Download nav icon with a live badge showing how many downloads are running/queued.
 function DownloadNavIcon() {
@@ -364,6 +366,13 @@ function Navbar({ coverColor, bleedUnderTop = false }) {
   }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll detection
+  // While the bar is solid (or carries its top-down scrim) the status bar must show that same
+  // colour; a transparent bar over the cover leaves the screen's own surface in charge.
+  const barFill = isTv ? null : isScrolled
+    ? alpha(theme.palette.background.paper ?? '#141414', 0.97)
+    : (isMobile && coverColor) ? null : alpha(theme.palette.common.black, 0.75);
+  useSystemBarSurface(barFill, SYSTEM_BAR_LAYER.HEADER);
+
   useEffect(() => {
     // Two thresholds, not one. A single `scrollY > 10` sits right where a finger rests at
     // the top of the page: a few px of drift flipped `scrolled` on and off repeatedly, and

@@ -1,22 +1,66 @@
+import { decomposeColor, hslToRgb, rgbToHex } from '@mui/material/styles';
 import { getTokens } from '@shared/theme';
 import Constants from '@shared/constants';
 
 export const SYSTEM_BAR_SURFACE_EVENT = 'dbworld:system-bar-surface';
 export const THEME_CHANGED_EVENT = 'dbworld:theme-changed';
 
-let surface = null;
+/** Layer order: a screen paints the backdrop, its header paints over it once it turns solid. */
+export const SYSTEM_BAR_LAYER = Object.freeze({ SCREEN: 0, HEADER: 1 });
 
-export const getSystemBarSurface = () => surface;
+let surfaces = [];
 
-export function setSystemBarSurface(pathname, color) {
-  const owner = { pathname, color };
-  surface = owner;
-  window.dispatchEvent(new Event(SYSTEM_BAR_SURFACE_EVENT));
+const notify = () => window.dispatchEvent(new Event(SYSTEM_BAR_SURFACE_EVENT));
+
+/** The top-most published surface, or null. */
+export const getSystemBarSurface = () => {
+  const top = surfaces.reduce((best, item) => (!best || item.layer >= best.layer ? item : best), null);
+  return top ? { pathname: top.pathname, color: top.color } : null;
+};
+
+/**
+ * Publishes what the screen shows directly under the status bar. Colours may be translucent
+ * (a header's `rgba(...)` fill); they are composited over the layers below them, so the bar
+ * matches what the eye sees through the header.
+ */
+export function setSystemBarSurface(pathname, color, layer = SYSTEM_BAR_LAYER.SCREEN) {
+  const owner = { pathname, color, layer };
+  surfaces = [...surfaces, owner];
+  notify();
   return () => {
-    if (surface !== owner) return;
-    surface = null;
-    window.dispatchEvent(new Event(SYSTEM_BAR_SURFACE_EVENT));
+    if (!surfaces.includes(owner)) return;
+    surfaces = surfaces.filter(item => item !== owner);
+    notify();
   };
+}
+
+function rgba(color) {
+  try {
+    const parsed = decomposeColor(String(color).startsWith('hsl') ? hslToRgb(color) : color);
+    if (!parsed.type.startsWith('rgb') || parsed.values.length < 3) return null;
+    const [r, g, b, a = 1] = parsed.values;
+    return [r, g, b, Math.min(1, Math.max(0, a))];
+  } catch {
+    return null;
+  }
+}
+
+/** Flattens a possibly translucent colour over an opaque base into `#rrggbb`. */
+export function flattenColor(color, base) {
+  const top = rgba(color);
+  const under = rgba(base) ?? [0, 0, 0, 1];
+  if (!top) return null;
+  const mix = top.slice(0, 3).map((channel, i) => channel * top[3] + under[i] * (1 - top[3]));
+  return rgbToHex(`rgb(${mix.map(Math.round).join(', ')})`);
+}
+
+/** Composites every surface published for `pathname`, bottom layer first, over `base`. */
+export function composeSystemBarSurfaces(pathname, base) {
+  return surfaces
+    .map((item, order) => ({ ...item, order }))
+    .filter(item => item.pathname === pathname)
+    .sort((a, b) => a.layer - b.layer || a.order - b.order)
+    .reduce((under, item) => flattenColor(item.color, under) ?? under, base);
 }
 
 export function getSystemBarAppearance(pathname, mode, override) {

@@ -4,7 +4,7 @@ import { App } from '@capacitor/app';
 import { useLocation } from 'react-router-dom';
 import { getActiveThemeMode, useThemeMode } from '@shared/theme';
 import {
-  getSystemBarAppearance, getSystemBarSurface, SYSTEM_BAR_SURFACE_EVENT, THEME_CHANGED_EVENT,
+  composeSystemBarSurfaces, getSystemBarAppearance, SYSTEM_BAR_SURFACE_EVENT, THEME_CHANGED_EVENT,
 } from './systemBarAppearance';
 import NativeAppearance from './nativeAppearanceBridge';
 
@@ -23,9 +23,10 @@ export default function NativeSystemBars() {
     };
   }, []);
 
-  const surface = getSystemBarSurface();
+  const activeMode = getActiveThemeMode() || mode;
+  const { color: routeColor } = getSystemBarAppearance(pathname, activeMode);
   const { color, darkIcons, immersive } = getSystemBarAppearance(
-    pathname, getActiveThemeMode() || mode, surface?.pathname === pathname ? surface.color : undefined,
+    pathname, activeMode, composeSystemBarSurfaces(pathname, routeColor),
   );
 
   useEffect(() => {

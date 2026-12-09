@@ -53,6 +53,8 @@ import AppsMenu, { liveStatus } from './header/AppsMenu';
 import CommandPalette from './header/CommandPalette';
 import { onOpenSearch } from './header/searchLauncher';
 import NotificationBell from './header/NotificationBell';
+import useSystemBarSurface from '@platform/android/useSystemBarSurface';
+import { SYSTEM_BAR_LAYER } from '@platform/android/systemBarAppearance';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Navigation — apps come from the shared home launcher list (homeData.APPS) so
@@ -428,6 +430,9 @@ const Header = () => {
   const shouldHideHeader =
     location.pathname.includes(Constants.DB_CINEMA_ROUTE) ||
     location.pathname.startsWith(Constants.DB_ADMIN_BASE_ROUTE);
+
+  // The status bar continues the bar: same translucent fill once scrolled, page colour before.
+  useSystemBarSurface(!shouldHideHeader && scrolled ? scrolledBg : null, SYSTEM_BAR_LAYER.HEADER);
 
   /*
    * One way in, in one place, on every route.
