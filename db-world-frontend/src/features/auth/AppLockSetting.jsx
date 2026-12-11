@@ -6,6 +6,7 @@ import { useAuth } from './context/Authentication';
 import { userKeyOf } from '@shared/device/installId';
 import { LOCK_PREFERENCES_EVENT, readLockPreferences, saveLockPreferences, verifyPrivacyOwner } from './appLockPreferences';
 import { getSettingsControlSx, useT } from '@shared/theme';
+import LockOutlined from '@mui/icons-material/LockOutlined';
 
 const OPTIONS = [[-1, 'Off'], [0, 'Immediately'], [60000, 'After 1 minute'], [300000, 'After 5 minutes']];
 
@@ -43,13 +44,13 @@ export default function AppLockSetting() {
   };
   return (
     <>
-      <Button fullWidth sx={{ color: T.text, minHeight: (theme) => theme.spacing(5.5) }} onClick={() => setOpen(true)}>Privacy lock: {OPTIONS.find(([value]) => value === timeoutMs)?.[1]}</Button>
+      <Button fullWidth startIcon={<LockOutlined />} sx={{ color: T.text, minHeight: (theme) => theme.spacing(5.5) }} onClick={() => setOpen(true)}>Privacy lock: {OPTIONS.find(([value]) => value === timeoutMs)?.[1]}</Button>
       <SheetDialog open={open} onClose={() => { if (!busy) setOpen(false); }} aria-labelledby="privacy-setting-title"
         sx={getSettingsControlSx(T)} PaperProps={{ sx: { bgcolor: T.sidebar, color: T.text, backgroundImage: 'none' } }}>
         <DialogTitle id="privacy-setting-title">App privacy lock</DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
-            <Typography>Require your fingerprint, face, or device screen lock when returning to an authenticated session. This is separate from biometric sign-in.</Typography>
+            <Typography>Keep your app private when you step away. Unlock with your fingerprint, face or phone screen lock when you return. This does not change how you sign in.</Typography>
             <RadioGroup aria-label="Lock after leaving the app" value={timeoutMs}
               onChange={(event) => change(Number(event.target.value))}>
               {OPTIONS.map(([value, label]) => <FormControlLabel key={value} value={value}

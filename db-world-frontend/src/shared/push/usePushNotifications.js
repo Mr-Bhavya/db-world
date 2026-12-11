@@ -104,15 +104,14 @@ export function usePushNotifications({ autoSyncWhenGranted = true } = {}) {
         try {
           perm = await nativeSetup({ request: true, onToken: persist, onMessage, onAction });
         } catch (e) {
-          // Surface the staged reason (e.g. "push stalled at: request-permissions") so a hung
-          // native setup is diagnosable from the toast instead of an endless spinner.
-          notify.error(e?.message || 'Couldn’t enable notifications.');
+          console.warn('Could not enable native notifications', e);
+          notify.error('We could not turn on notifications. Please try again or check your phone settings.');
           return;
         }
         setPermission(perm);
         window.dispatchEvent(new Event(PUSH_PERMISSION_EVENT));
         if (perm !== 'granted') {
-          notify.info('Notifications stayed off — you can enable them in device settings.');
+          notify.info('Notifications are still off. You can turn them on anytime in your phone settings.');
           return;
         }
         notify.success('Notifications on.');

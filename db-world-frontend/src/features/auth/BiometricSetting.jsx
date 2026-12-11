@@ -32,15 +32,15 @@ export default function BiometricSetting() {
       if (enabled) {
         await disableBiometric();
         setEnabled(false);
-        notify.success('Biometric unlock disabled');
+        notify.success('Quick sign-in is off');
       } else {
         await enableBiometric();
         setEnabled(true);
         haptic.success();
-        notify.success('Fingerprint/face unlock enabled');
+        notify.success('Quick sign-in is on');
       }
     } catch (_e) {
-      notify.error(enabled ? 'Could not disable biometric unlock' : 'Could not enable biometric unlock');
+      notify.error(enabled ? 'We could not turn off quick sign-in. Please try again.' : 'We could not turn on quick sign-in. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -48,35 +48,33 @@ export default function BiometricSetting() {
 
   return (
     <Box
-      onClick={() => { if (!busy) toggle(); }}
-      role="switch"
-      aria-checked={enabled}
       sx={{
         display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.4, borderRadius: 2,
-        bgcolor: T.glass, border: `1px solid ${T.glassBorder}`, cursor: busy ? 'default' : 'pointer',
-        transition: 'border-color 0.2s, background-color 0.2s',
-        '&:hover': { borderColor: T.glassBorderHover },
+        bgcolor: T.glass, borderColor: T.glassBorder, borderWidth: 1, borderStyle: 'solid',
       }}
     >
-      <Box sx={{ width: 38, height: 38, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: T.tealBg, color: T.teal, flexShrink: 0 }}>
-        <FingerprintRoundedIcon sx={{ fontSize: 22 }} />
+      <Box sx={{ width: theme => theme.spacing(5), height: theme => theme.spacing(5), borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: T.tealBg, color: T.text, flexShrink: 0 }}>
+        <FingerprintRoundedIcon />
       </Box>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontSize: 14, fontWeight: 700, color: T.text }}>Fingerprint / face unlock</Typography>
-        <Typography sx={{ fontSize: 12.5, color: T.textMuted }}>
-          {enabled ? 'Enabled on this device' : 'Unlock without typing your password'}
+        <Typography variant="subtitle2" component="p" sx={{ color: T.text }}>Fingerprint or face sign-in</Typography>
+        <Typography variant="body2" sx={{ color: T.textMuted }}>
+          {enabled ? 'Enabled on this device' : 'Sign in without typing your password'}
         </Typography>
       </Box>
       {busy ? (
-        <CircularProgress size={20} sx={{ color: T.teal, mr: 1.2 }} />
+        <CircularProgress aria-label="Updating sign-in" size="1.25rem" sx={{ color: T.text, mr: 1 }} />
       ) : (
         <Switch
           checked={enabled}
-          onClick={(e) => e.stopPropagation()}
+          disabled={busy}
+          slotProps={{ input: { role: 'switch', 'aria-label': 'Fingerprint or face sign-in' } }}
           onChange={toggle}
           sx={{
-            '& .MuiSwitch-switchBase.Mui-checked': { color: T.teal },
-            '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { backgroundColor: T.teal, opacity: 0.55 },
+            '& .MuiSwitch-switchBase.Mui-checked': { color: T.text },
+            '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { backgroundColor: T.actionPrimary, opacity: 1 },
+            '& .MuiSwitch-switchBase.Mui-focusVisible': { outline: 'solid', outlineColor: T.text },
+            '@media (prefers-reduced-motion: reduce)': { '& *': { transition: 'none' } },
           }}
         />
       )}

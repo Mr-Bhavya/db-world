@@ -25,6 +25,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.ByteArrayInputStream;
 import java.security.cert.CertificateFactory;
+import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -115,7 +117,7 @@ public class AppUpdatePlugin extends Plugin {
         }
     }
 
-    /** Non-identifying device facts for the admin version-adoption dashboard. */
+    /** App-scoped identity and device facts for the admin version-adoption dashboard. */
     @PluginMethod
     public void getDeviceInfo(PluginCall call) {
         JSObject result = new JSObject();
@@ -123,6 +125,18 @@ public class AppUpdatePlugin extends Plugin {
         result.put("manufacturer", Build.MANUFACTURER);
         result.put("osVersion", Build.VERSION.RELEASE);
         result.put("sdkInt", Build.VERSION.SDK_INT);
+        // Without a key the check-in falls back to install-id tracking; the other facts still report.
+        String androidId = Settings.Secure.getString(getContext().getContentResolver(), Settings.Secure.ANDROID_ID);
+        if (androidId != null && !androidId.trim().isEmpty()) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256").digest(
+                        (getContext().getPackageName() + ":" + androidId).getBytes(StandardCharsets.UTF_8));
+                StringBuilder key = new StringBuilder();
+                for (byte value : digest) key.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+                result.put("deviceKey", key.toString());
+            } catch (java.security.NoSuchAlgorithmException ignored) {
+            }
+        }
         String fingerprint = getBridge().getConfig().getPluginConfiguration("AppUpdate")
                 .getString("nativeFingerprint", null);
         if (fingerprint != null && fingerprint.matches("[a-f0-9]{64}")) {

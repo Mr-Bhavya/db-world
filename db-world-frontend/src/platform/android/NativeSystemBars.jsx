@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { useLocation } from 'react-router-dom';
@@ -13,7 +13,7 @@ export default function NativeSystemBars() {
   const { mode } = useThemeMode();
   const [, update] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const changed = () => update(value => value + 1);
     window.addEventListener(SYSTEM_BAR_SURFACE_EVENT, changed);
     window.addEventListener(THEME_CHANGED_EVENT, changed);
@@ -29,7 +29,7 @@ export default function NativeSystemBars() {
     pathname, activeMode, composeSystemBarSurfaces(pathname, routeColor),
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (Capacitor.getPlatform() !== 'android') return undefined;
     let disposed = false;
     let listener;

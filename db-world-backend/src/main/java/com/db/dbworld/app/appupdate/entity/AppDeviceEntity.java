@@ -6,8 +6,8 @@ import lombok.*;
 import java.time.Instant;
 
 /**
- * One installed copy of the Android app, identified by a random id the app generates on first
- * launch. Each check-in overwrites the row with what the device is running now, so admins can see
+ * One Android device, with its current installation id and optional app-scoped device key.
+ * Each check-in overwrites the row with what the device is running now, so admins can see
  * how many installs lag behind the latest release and which live bundle they run.
  */
 @Getter
@@ -17,7 +17,10 @@ import java.time.Instant;
 @NoArgsConstructor
 @AllArgsConstructor
 @Table(name = "app_device", schema = "db_world",
-    uniqueConstraints = @UniqueConstraint(name = "uk_app_device_install", columnNames = "install_id"),
+    uniqueConstraints = {
+        @UniqueConstraint(name = "uk_app_device_install", columnNames = "install_id"),
+        @UniqueConstraint(name = "uk_app_device_key", columnNames = "device_key")
+    },
     indexes = {
         @Index(name = "idx_app_device_user", columnList = "user_id"),
         @Index(name = "idx_app_device_last_seen", columnList = "last_seen_at")
@@ -30,6 +33,10 @@ public class AppDeviceEntity {
 
     @Column(name = "install_id", nullable = false, length = 64)
     private String installId;
+
+    /** SHA-256 of the package namespace and Android's signing-key/user/device-scoped identifier. */
+    @Column(name = "device_key", length = 64)
+    private String deviceKey;
 
     /** Last account signed in on this install. */
     @Column(name = "user_id")

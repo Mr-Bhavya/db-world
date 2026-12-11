@@ -11,7 +11,8 @@ function randomId() {
 /**
  * A random id for this app installation. It survives logins, logouts and live bundle updates,
  * and is cleared only when the app data is cleared or the app is reinstalled. The backend uses it
- * to replace a rotated push token and to count one row per device in the admin dashboard.
+ * to replace a rotated push token. Android check-ins additionally report an app-scoped device key
+ * so reinstalling can refresh the existing tracker row without reusing push-install identities.
  */
 export function getInstallId() {
   try {

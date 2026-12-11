@@ -21,7 +21,6 @@ import com.db.dbworld.core.user.entity.UserEntity;
 import com.db.dbworld.core.user.repository.UserRepository;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -92,15 +91,32 @@ public class AppDeviceService {
     }
 
     /**
-     * Upserts the install's latest state. The install id is the identity; the user may change.
-     * Deliberately not one transaction: the duplicate-insert race below has to be caught, and a
-     * caught exception inside a transaction would still roll it back.
+     * Upserts the device's latest state, preserving its row across reinstalls when an app-scoped
+     * key is available. Legacy clients remain installation-based; the signed-in user may change.
+     * Reconciles an installation-only row with a previously known device atomically. Concurrent
+     * first inserts are protected by unique constraints and can retry on the next client check-in.
      */
+    @Transactional
     public void checkIn(Long userId, AppDeviceCheckIn in) {
         Instant now = clock.instant();
         String installId = in.installId().trim();
-        AppDeviceEntity device = deviceRepo.findByInstallId(installId).orElseGet(() ->
+        String deviceKey = blankToNull(in.deviceKey());
+        Optional<AppDeviceEntity> installation = deviceRepo.findByInstallId(installId);
+        AppDeviceEntity device = (deviceKey == null ? Optional.<AppDeviceEntity>empty()
+                : deviceRepo.findByDeviceKey(deviceKey)).or(() -> installation).orElseGet(() ->
                 AppDeviceEntity.builder().installId(installId).firstSeenAt(now).build());
+        installation.filter(row -> !Objects.equals(row.getId(), device.getId())).ifPresent(duplicate -> {
+            if (duplicate.getDeviceKey() != null && !duplicate.getDeviceKey().equals(deviceKey)) {
+                throw new IllegalArgumentException("The installation has a conflicting device identity");
+            }
+            if (duplicate.getFirstSeenAt().isBefore(device.getFirstSeenAt())) {
+                device.setFirstSeenAt(duplicate.getFirstSeenAt());
+            }
+            deviceRepo.delete(duplicate);
+            deviceRepo.flush();
+        });
+        device.setInstallId(installId);
+        if (deviceKey != null) device.setDeviceKey(deviceKey);
         device.setUserId(userId);
         device.setPlatform("android");
         device.setVersionName(blankToNull(in.versionName()));
@@ -116,13 +132,7 @@ public class AppDeviceService {
             device.setRollbackBundleId(in.rollbackBundleId().trim());
         }
         device.setLastSeenAt(now);
-        try {
-            deviceRepo.saveAndFlush(device);
-        } catch (DataIntegrityViolationException race) {
-            // Two check-ins from a fresh install can arrive together; the first one already
-            // recorded the device, and the next check-in refreshes it.
-            log.debug("Concurrent first check-in for install {}", installId);
-        }
+        deviceRepo.saveAndFlush(device);
     }
 
     @Transactional(readOnly = true)

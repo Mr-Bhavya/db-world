@@ -75,7 +75,7 @@ const StyledAppBar = styled(AppBar, {
   // of the scroll cost on Android, paid for an effect nobody can see.
   boxShadow: scrolled ? `0 1px 0 ${alpha(theme.palette.common.white, 0.06)}` : 'none',
   borderBottom: 'none',
-  transition: 'background 0.4s ease',
+  transition: Capacitor.getPlatform() === 'android' ? 'none' : 'background 0.4s ease',
   backgroundImage: 'none',
 }));
 

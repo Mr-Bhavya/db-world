@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { setSystemBarSurface, SYSTEM_BAR_LAYER } from './systemBarAppearance';
 
@@ -8,7 +8,7 @@ import { setSystemBarSurface, SYSTEM_BAR_LAYER } from './systemBarAppearance';
  */
 export default function useSystemBarSurface(color, layer = SYSTEM_BAR_LAYER.SCREEN) {
   const { pathname } = useLocation();
-  useEffect(
+  useLayoutEffect(
     () => (color ? setSystemBarSurface(pathname, color, layer) : undefined),
     [pathname, color, layer],
   );

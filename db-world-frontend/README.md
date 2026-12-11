@@ -136,6 +136,22 @@ Capacitor plugins in use: `@capacitor/app`, `@capacitor/browser`, `@capacitor/fi
   excluded from backup with the rest of the app data.
 - App-owned permission explanations and recovery dialogs use the shared `SheetDialog` pattern.
   Android permission, biometric and special-access settings screens remain system-owned.
+- After sign-in, optional setup walks through missing notification, approximate weather location,
+  background battery use and fingerprint/face sign-in choices. Existing users see this updated
+  setup once. Skipping completes setup without granting access or prompting again on each launch.
+  Profile's Permissions and sign-in sheet rechecks the real grants on open and resume, including
+  permissions revoked in phone settings. Privacy lock remains separate and off by default.
+- Android header surface changes do not fade: native bar updates are sent from layout effects
+  so the header and inset do not spend a CSS transition displaying different colors. Content stays
+  below the status bar; immersive playback behavior is unchanged.
+- Device check-ins retain a random installation ID for push routing and additionally send a
+  SHA-256 app-scoped Android device key. The server attaches it to the current tracker row and
+  reuses that row after clear-data/reinstall, updating the current installation ID and preserving
+  first-seen time. Deploy the backend migration before the new APK. Old APKs still work without
+  the key, but remain installation-based. Already orphaned entries cannot safely be matched by
+  phone model and are not deleted. An installation-only row can be consolidated when a later
+  check-in supplies the exact key of an already known device. Factory reset, Android user/profile or signing-key changes
+  can change the key; it is not an authentication credential.
 
 Native Java changes require a newly built APK. A web-only live update cannot register a new
 Capacitor plugin or update manifest permissions.

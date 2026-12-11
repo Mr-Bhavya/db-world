@@ -11,6 +11,7 @@ import java.util.Optional;
 public interface AppDeviceRepository extends JpaRepository<AppDeviceEntity, Long> {
 
     Optional<AppDeviceEntity> findByInstallId(String installId);
+    Optional<AppDeviceEntity> findByDeviceKey(String deviceKey);
 
     /** Installs seen since {@code since}, most recently seen first. */
     List<AppDeviceEntity> findByLastSeenAtAfterOrderByLastSeenAtDesc(Instant since, Pageable page);

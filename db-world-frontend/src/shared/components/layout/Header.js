@@ -55,6 +55,7 @@ import { onOpenSearch } from './header/searchLauncher';
 import NotificationBell from './header/NotificationBell';
 import useSystemBarSurface from '@platform/android/useSystemBarSurface';
 import { SYSTEM_BAR_LAYER } from '@platform/android/systemBarAppearance';
+import { isAndroid } from '@shared/platform/platform';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Navigation — apps come from the shared home launcher list (homeData.APPS) so
@@ -326,8 +327,11 @@ const Header = () => {
     [isAdmin]
   );
 
-  const scrolledBg =
-    mode === 'dark' ? 'rgba(10,10,15,0.88)' : 'rgba(255,255,255,0.92)';
+  // Opaque on Android so the native status bar (a flat colour) matches the header exactly
+  // instead of differing by whatever content scrolls behind a translucent fill.
+  const scrolledBg = isAndroid
+    ? (mode === 'dark' ? 'rgb(10,10,15)' : 'rgb(255,255,255)')
+    : (mode === 'dark' ? 'rgba(10,10,15,0.88)' : 'rgba(255,255,255,0.92)');
 
   const drawerBg =
     mode === 'dark' ? 'rgba(10,10,15,0.98)' : 'rgba(255,255,255,0.98)';
@@ -459,9 +463,9 @@ const Header = () => {
         sx={{
           bgcolor: scrolled ? scrolledBg : 'transparent',
           backgroundImage: 'none',
-          backdropFilter: scrolled ? 'blur(14px)' : 'none',
+          backdropFilter: scrolled && !isAndroid ? 'blur(14px)' : 'none',
           borderBottom: scrolled ? `1px solid ${T.glassBorder}` : 'none',
-          transition:
+          transition: isAndroid ? 'none' :
             'background-color 0.28s ease, backdrop-filter 0.28s ease, border-color 0.28s ease',
           zIndex: 1200,
         }}

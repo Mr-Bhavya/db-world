@@ -36,6 +36,7 @@ export async function collectDeviceReport() {
   const sdk = Number(device?.sdkInt);
   return {
     installId,
+    deviceKey: /^[a-f0-9]{64}$/.test(device?.deviceKey ?? '') ? device.deviceKey : null,
     versionName: trim(info?.version, 40),
     versionCode: Number.isSafeInteger(code) && code >= 0 ? code : null,
     bundleId: trim(bundle?.bundleId, 80),

@@ -40,7 +40,6 @@ import DeviceCheckInBootstrap from '@shared/device/DeviceCheckInBootstrap';
 import InstallAppPrompt from '@shared/components/InstallAppPrompt';
 import PermissionOnboardingGate from '@shared/components/PermissionOnboardingGate';
 import BiometricGate from '@features/auth/BiometricGate';
-import BiometricEnrollPrompt from '@features/auth/BiometricEnrollPrompt';
 import AppLockGate from '@features/auth/AppLockGate';
 import { useAppLinks } from '@shared/deeplink/useAppLinks';
 import useCanonicalUrl from '@shared/hooks/useCanonicalUrl';
@@ -434,7 +433,6 @@ const ThemedApp = () => {
             <DeviceCheckInBootstrap />
             <InstallAppPrompt />
             <PermissionOnboardingGate />
-            <BiometricEnrollPrompt />
             <BiometricGate />
             {/* in-app self-update prompt (Android only) */}
             {/* Page chrome. Scales back slightly when the mobile detail sheet

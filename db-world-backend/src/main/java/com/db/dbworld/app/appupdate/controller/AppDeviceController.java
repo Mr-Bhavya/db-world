@@ -8,6 +8,7 @@ import com.db.dbworld.app.appupdate.service.LiveRolloutService.Rollout;
 import com.db.dbworld.core.context.UserContext;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -28,7 +29,13 @@ public class AppDeviceController {
 
     @PostMapping("/devices/check-in")
     public ApiResponse<Void> checkIn(@Valid @RequestBody AppDeviceCheckIn body) {
-        deviceService.checkIn(userContext.userId(), body);
+        try {
+            deviceService.checkIn(userContext.userId(), body);
+        } catch (DataIntegrityViolationException concurrentFirstCheckIn) {
+            // Two check-ins from a fresh install can race to insert the row; by now the other one
+            // has committed it, so a second attempt updates that row instead.
+            deviceService.checkIn(userContext.userId(), body);
+        }
         return ApiResponse.success("Checked in");
     }
 

@@ -26,5 +26,6 @@ public record AppDeviceCheckIn(
         @Size(max = 100) String deviceModel,
         @Size(max = 100) String manufacturer,
         @Pattern(regexp = "granted|denied|prompt") String pushPermission,
-        @Size(max = 80) String rollbackBundleId
+        @Size(max = 80) String rollbackBundleId,
+        @Pattern(regexp = "[a-f0-9]{64}") String deviceKey
 ) {}
