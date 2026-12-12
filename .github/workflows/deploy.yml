@@ -47,7 +47,7 @@ on:
         description: "Android release version, e.g. 3.1.0 (blank = auto-bump latest patch). Ignored for backend/frontend."
         required: false
       min_supported_code:
-        description: "Android: force-update installs below this versionCode (blank = optional update)"
+        description: "Android: minimum supported version or versionCode, e.g. 3.0.54 or 29823719 (blank = optional)"
         required: false
       audience:
         description: "Android: who sees the update prompt — 'all' (everyone) or 'admin' (ADMIN/OWNER only, for admin-only changes)"
@@ -448,6 +448,8 @@ jobs:
           MIN_SUPPORTED: ${{ github.event.inputs.min_supported_code }}
           AUDIENCE: ${{ github.event.inputs.audience }}
           LOG: ${{ github.event.inputs.changelog }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [ -z "$MIN_SUPPORTED" ] && MIN_SUPPORTED=0
           [ -z "$AUDIENCE" ] && AUDIENCE=all
@@ -460,9 +462,27 @@ jobs:
             [ -n "$LOG" ] || LOG="- Bug fixes and improvements"
             echo "Generated changelog since ${PREV:-the first commit}:"; echo "$LOG"
           fi
+          if [[ "$MIN_SUPPORTED" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            TAG="v${MIN_SUPPORTED#v}"
+            API="https://api.github.com/repos/$REPO/releases/tags/$TAG"
+            if ! META_URL=$(curl --retry 4 --retry-delay 2 --retry-all-errors -fsSL \
+                --proto '=https' --proto-redir '=https' \
+                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "$API" | jq -er '.assets[] | select(.name == "version.json") | .browser_download_url'); then
+              echo "::error::Could not find version.json for minimum supported release $TAG."
+              exit 1
+            fi
+            if ! MIN_SUPPORTED=$(curl --retry 4 --retry-delay 2 --retry-all-errors -fsSL \
+                --proto '=https' --proto-redir '=https' \
+                "$META_URL" | jq -er '.versionCode | numbers'); then
+              echo "::error::Release $TAG has no numeric versionCode in version.json."
+              exit 1
+            fi
+            echo "Resolved minimum release $TAG to versionCode $MIN_SUPPORTED"
+          fi
           if [[ ! "$MIN_SUPPORTED" =~ ^(0|[1-9][0-9]*)$ ]] \
               || (( ${#MIN_SUPPORTED} > 10 || MIN_SUPPORTED > CODE )); then
-            echo "::error::Minimum supported versionCode must be a non-negative integer no greater than the new versionCode."
+            echo "::error::Minimum supported value must be 0, a release version such as 3.0.54, or a numeric versionCode no greater than $CODE."
             exit 1
           fi
           SHA="$(sha256sum "$GITHUB_WORKSPACE/db-world-${NAME}.apk" | cut -d' ' -f1)"

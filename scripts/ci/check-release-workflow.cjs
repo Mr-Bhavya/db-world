@@ -66,6 +66,11 @@ assert.ok(!inputs.some(name => name.startsWith('live_')), 'Live-update compatibi
 const versionStep = jobs['android-build'].steps.find(step => step.id === 'ver');
 assert.ok(versionStep.env.GH_TOKEN.includes('github.token'), 'Version lookup must use an authenticated request');
 assert.ok(versionStep.run.includes('Could not determine the latest release'), 'Failed version lookup must fail explicitly');
+const versionMetadataStep = jobs['android-build'].steps.find(step => step.name === 'Write version.json (updater metadata)');
+assert.ok(versionMetadataStep.run.includes('^v?[0-9]+\\.[0-9]+\\.[0-9]+$'),
+  'Minimum supported releases must accept semantic versions');
+assert.ok(versionMetadataStep.run.includes('.versionCode | numbers'),
+  'Semantic minimum versions must resolve to numeric Android versionCodes');
 
 let cases = 0;
 for (const backend of ['true', 'false']) {

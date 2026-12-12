@@ -33,7 +33,7 @@ workflows:
 | `ytdlp_latest` | Dockerfile pin | YouTube downloads broke and need the newest yt-dlp |
 | `ref` | the branch you launched from | Ship or roll back to a tag, branch or SHA |
 | `version` | latest release patch + 1 (`3.1.0` to `3.1.1`) | A minor or major release |
-| `min_supported_code` | `0`, so the update stays optional | Force installs below a versionCode to update |
+| `min_supported_code` | `0`, so the update stays optional | A release version such as `3.0.54` or its numeric Android `versionCode` |
 | `audience` | `all` | `admin` limits the prompt to ADMIN and OWNER users |
 | `changelog` | up to 8 commit subjects since the previous `v*` tag | Hand-written release notes |
 
