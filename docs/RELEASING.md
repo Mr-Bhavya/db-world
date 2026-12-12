@@ -141,7 +141,12 @@ Add these secrets to the `production` environment:
 
 The CDN nginx vhost serves this directory read-only, with byte-range support, 4 MB/s per connection,
 long-lived caching for immutable APK filenames and `no-store` for `/version.json`. APK bytes are
-not proxied through Spring, avoiding a backend hop and server memory pressure.
+not proxied through Spring, avoiding a backend hop and server memory pressure. After changing the
+nginx releases bind mount for the first time, recreate/restart the nginx container once so Docker
+attaches the new mount, for example `sudo systemctl restart dbworld-nginx.service`. A normal nginx
+reload cannot add a bind mount to an already-running container. The release job reads the published
+manifest and APK back through HTTPS and fails rather than reporting success if nginx still returns
+404.
 
 The Pi needs a self-hosted runner service whose sudo rule allows exactly
 `/usr/local/bin/dbworld-compose deploy app <tag>` (`sudoers.d/dbworld-deploy` in `db-world-config`),

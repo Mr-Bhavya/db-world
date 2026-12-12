@@ -546,6 +546,24 @@ jobs:
           install -m 0644 release/version.json "$APK_CDN_ROOT/.version.json.tmp"
           mv -f "$APK_CDN_ROOT/.version.json.tmp" "$APK_CDN_ROOT/version.json"
           echo "Published $EXPECTED_URL and https://cdn.db-world.in/version.json"
+          for attempt in 1 2 3 4 5 6; do
+            if REMOTE_MANIFEST=$(curl --fail --silent --show-error --retry 2 \
+                --proto '=https' --proto-redir '=https' \
+                https://cdn.db-world.in/version.json 2>/dev/null); then
+              test "$(jq -er '.versionName' <<<"$REMOTE_MANIFEST")" = "$NAME" || {
+                echo "::error::CDN manifest is visible but points at an unexpected release."
+                exit 1
+              }
+              curl --fail --silent --show-error --head --retry 2 \
+                --proto '=https' --proto-redir '=https' "$EXPECTED_URL" >/dev/null
+              echo "CDN read-back verified for v$NAME"
+              exit 0
+            fi
+            echo "CDN file is not visible yet (attempt $attempt/6); the nginx container may need recreation for its releases bind mount."
+            sleep 5
+          done
+          echo "::error::The APK files were written, but https://cdn.db-world.in/version.json still returns 404. Recreate the nginx container once so /app/db_world/releases is mounted."
+          exit 1
 
   android-release:
     name: Android · publish APK release
