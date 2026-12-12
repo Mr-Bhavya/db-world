@@ -131,7 +131,9 @@ Add these secrets to the `production` environment:
 - Optional GitHub Actions repository variable `APK_CDN_ROOT`; it defaults to
   `/app/db_world/releases`. This is a filesystem path available to the self-hosted runner and cannot
   be stored in the backend database because the release job writes it before it contacts the app.
-  The runner account must be in the server's service group so it can write this `2775` directory.
+  The directory must already exist and the runner account must be in the server's service group so
+  it can write this `2775` directory. The publication job verifies access but does not attempt to
+  change the directory owner or permissions.
 - No `APK_MANIFEST_URL` environment variable is needed. Change **Admin Settings → App Updates →
   APK release manifest URL**. The next manifest request observes the change immediately and clears
   the in-memory release cache. Use the GitHub

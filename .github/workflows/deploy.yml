@@ -526,13 +526,20 @@ jobs:
         run: |
           set -euo pipefail
           APK_CDN_ROOT="${APK_CDN_ROOT:-/app/db_world/releases}"
+          test -d "$APK_CDN_ROOT" || {
+            echo "::error::$APK_CDN_ROOT does not exist. Run the db-world-config setup or restart the nginx container once to prepare it."
+            exit 1
+          }
+          test -w "$APK_CDN_ROOT" || {
+            echo "::error::The self-hosted runner cannot write $APK_CDN_ROOT. Add the runner user to the DB World service group."
+            exit 1
+          }
           NAME="$(jq -er '.versionName | strings' release/version.json)"
           APK="release/db-world-${NAME}.apk"
           EXPECTED_URL="https://cdn.db-world.in/db-world-${NAME}.apk"
           test "$(jq -er '.apkUrl | strings' release/version.json)" = "db-world-${NAME}.apk" || {
             echo "::error::version.json must identify the APK by a relative filename."; exit 1;
           }
-          install -d "$APK_CDN_ROOT"
           install -m 0644 "$APK" "$APK_CDN_ROOT/.db-world-${NAME}.apk.tmp"
           mv -f "$APK_CDN_ROOT/.db-world-${NAME}.apk.tmp" \
             "$APK_CDN_ROOT/db-world-${NAME}.apk"
