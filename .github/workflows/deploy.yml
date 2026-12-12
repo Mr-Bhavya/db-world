@@ -4,7 +4,7 @@ name: Deploy & Release
 #   • Backend  — build the container image, push it to GHCR and run it on the Pi with
 #                dbworld-compose (Docker is the only backend runtime)
 #   • Frontend — build the web bundle and deploy it to Cloudflare Workers (static assets)
-#   • Android  — build the SIGNED APK + version.json and publish a versioned GitHub Release
+#   • Android  — build the SIGNED APK + version.json, publish to the app CDN, then archive in GitHub
 #                (the source the in-app updater reads)
 #
 # Release number (Android): the `version` input, e.g. 3.1.0 (blank = auto-bump the patch of the
@@ -465,10 +465,13 @@ jobs:
             echo "::error::Minimum supported versionCode must be a non-negative integer no greater than the new versionCode."
             exit 1
           fi
-          APK="https://github.com/${{ github.repository }}/releases/download/v${NAME}/db-world-${NAME}.apk"
+          SHA="$(sha256sum "$GITHUB_WORKSPACE/db-world-${NAME}.apk" | cut -d' ' -f1)"
+          SIZE="$(stat -c '%s' "$GITHUB_WORKSPACE/db-world-${NAME}.apk")"
+          APK="db-world-${NAME}.apk"
           jq -n --argjson code "$CODE" --arg name "$NAME" --argjson floor "$MIN_SUPPORTED" \
                 --arg audience "$AUDIENCE" --arg apk "$APK" --arg changelog "$LOG" \
-             '{versionCode:$code, versionName:$name, mandatory:false, minSupportedCode:$floor, releaseAudience:$audience, apkUrl:$apk, changelog:$changelog}' \
+                --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" \
+             '{versionCode:$code, versionName:$name, mandatory:false, minSupportedCode:$floor, releaseAudience:$audience, apkUrl:$apk, changelog:$changelog, sha256:$sha256, sizeBytes:$sizeBytes}' \
              > "$GITHUB_WORKSPACE/version.json"
           cat "$GITHUB_WORKSPACE/version.json"
 
@@ -482,12 +485,48 @@ jobs:
           # The signed APK is published on the Release anyway; no need to keep a copy here.
           retention-days: 1
 
-  android-release:
-    name: Android · publish APK release
-    needs: [resolve-source, android-build, backend-deploy, frontend-deploy]
+  android-cdn-publish:
+    name: Android · publish to app CDN
+    needs: [android-build, backend-deploy, frontend-deploy]
     if: >-
       ${{ always() && !cancelled() && github.event.inputs.android == 'true'
           && needs.android-build.result == 'success'
+          && (github.event.inputs.backend != 'true' || needs.backend-deploy.result == 'success')
+          && (github.event.inputs.frontend != 'true' || needs.frontend-deploy.result == 'success') }}
+    runs-on: self-hosted
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-release-files
+          path: release
+      - name: Atomically publish versioned APK and manifest
+        env:
+          APK_CDN_ROOT: ${{ vars.APK_CDN_ROOT }}
+        run: |
+          set -euo pipefail
+          APK_CDN_ROOT="${APK_CDN_ROOT:-/app/db_world/releases}"
+          NAME="$(jq -er '.versionName | strings' release/version.json)"
+          APK="release/db-world-${NAME}.apk"
+          EXPECTED_URL="https://cdn.db-world.in/db-world-${NAME}.apk"
+          test "$(jq -er '.apkUrl | strings' release/version.json)" = "db-world-${NAME}.apk" || {
+            echo "::error::version.json must identify the APK by a relative filename."; exit 1;
+          }
+          install -d "$APK_CDN_ROOT"
+          install -m 0644 "$APK" "$APK_CDN_ROOT/.db-world-${NAME}.apk.tmp"
+          mv -f "$APK_CDN_ROOT/.db-world-${NAME}.apk.tmp" \
+            "$APK_CDN_ROOT/db-world-${NAME}.apk"
+          install -m 0644 release/version.json "$APK_CDN_ROOT/.version.json.tmp"
+          mv -f "$APK_CDN_ROOT/.version.json.tmp" "$APK_CDN_ROOT/version.json"
+          echo "Published $EXPECTED_URL and https://cdn.db-world.in/version.json"
+
+  android-release:
+    name: Android · publish APK release
+    needs: [resolve-source, android-build, android-cdn-publish, backend-deploy, frontend-deploy]
+    if: >-
+      ${{ always() && !cancelled() && github.event.inputs.android == 'true'
+          && needs.android-build.result == 'success'
+          && needs.android-cdn-publish.result == 'success'
           && (github.event.inputs.backend != 'true' || needs.backend-deploy.result == 'success')
           && (github.event.inputs.frontend != 'true' || needs.frontend-deploy.result == 'success') }}
     runs-on: ubuntu-latest

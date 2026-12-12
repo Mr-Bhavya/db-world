@@ -24,6 +24,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
 import java.io.ByteArrayInputStream;
+import java.io.FileInputStream;
 import java.security.cert.CertificateFactory;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +37,7 @@ public class AppUpdatePlugin extends Plugin {
     private static final String PREFS = "app_update_download";
     private static final String DOWNLOAD_ID = "download_id";
     private static final String VERSION = "version_code";
+    private static final String CHECKSUM = "sha256";
 
     private SharedPreferences preferences() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -149,16 +151,24 @@ public class AppUpdatePlugin extends Plugin {
     public synchronized void downloadApk(PluginCall call) {
         String url = call.getString("url");
         Long version = call.getLong("versionCode");
+        String checksumArg = call.getString("sha256", "");
+        String expectedSha256 = checksumArg == null ? "" : checksumArg.toLowerCase(java.util.Locale.ROOT);
         Uri uri = url == null ? null : Uri.parse(url);
         if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
                 || uri.getUserInfo() != null || version == null || version <= 0) {
             call.reject("A valid HTTPS URL and version code are required");
             return;
         }
+        if (!expectedSha256.isEmpty() && !expectedSha256.matches("[a-f0-9]{64}")) {
+            call.reject("A valid APK SHA-256 checksum is required");
+            return;
+        }
         try {
             long existingId = preferences().getLong(DOWNLOAD_ID, -1);
             long existingVersion = preferences().getLong(VERSION, -1);
-            if (existingId != -1 && existingVersion == version) {
+            String existingChecksum = preferences().getString(CHECKSUM, "");
+            if (existingId != -1 && existingVersion == version
+                    && existingChecksum.equals(expectedSha256)) {
                 JSObject state = downloadState();
                 if (!"failed".equals(state.getString("status")) && !"none".equals(state.getString("status"))) {
                     call.resolve(state);
@@ -176,14 +186,19 @@ public class AppUpdatePlugin extends Plugin {
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalFilesDir(getContext(), Environment.DIRECTORY_DOWNLOADS, destination.getName());
+            request.setAllowedOverMetered(true);
+            request.setAllowedOverRoaming(true);
+            request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI
+                    | DownloadManager.Request.NETWORK_MOBILE);
             long id = downloads().enqueue(request);
-            if (!preferences().edit().putLong(DOWNLOAD_ID, id).putLong(VERSION, version).commit()) {
+            if (!preferences().edit().putLong(DOWNLOAD_ID, id).putLong(VERSION, version)
+                    .putString(CHECKSUM, expectedSha256).commit()) {
                 downloads().remove(id);
                 throw new IllegalStateException("Could not save update download state");
             }
             call.resolve(downloadState());
         } catch (Exception e) {
-            call.reject("Could not start update download: " + e.getMessage(), e);
+            call.reject("Could not start update download: " + e.getMessage(), "DOWNLOAD_START_FAILED", e);
         }
     }
 
@@ -223,17 +238,59 @@ public class AppUpdatePlugin extends Plugin {
                     if (!apkFile(version).isFile()) result.put("message", "The downloaded update is missing. Please try again.");
                     break;
                 case DownloadManager.STATUS_FAILED:
-                    result.put("status", "failed");
-                    result.put("message", "The download failed. Check your connection and storage, then try again.");
+                    addDownloadFailure(result, cursor);
                     break;
                 case DownloadManager.STATUS_PAUSED:
-                    result.put("status", "paused");
+                    addDownloadPaused(result, cursor);
                     break;
                 default:
                     result.put("status", "downloading");
             }
         }
         return result;
+    }
+
+    private void addDownloadFailure(JSObject result, Cursor cursor) {
+        int reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+        result.put("status", "failed");
+        result.put("failureReasonCode", reason);
+        if (reason == DownloadManager.ERROR_INSUFFICIENT_SPACE || reason == DownloadManager.ERROR_DEVICE_NOT_FOUND) {
+            result.put("failureReason", "storage");
+            result.put("message", "There is not enough storage for the update. Free some space, then retry.");
+        } else if (reason == DownloadManager.ERROR_TOO_MANY_REDIRECTS
+                || reason == DownloadManager.ERROR_HTTP_DATA_ERROR
+                || reason == DownloadManager.ERROR_UNHANDLED_HTTP_CODE) {
+            result.put("failureReason", "server");
+            result.put("message", "The update server could not complete the download. Please retry.");
+        } else if (reason == DownloadManager.ERROR_CANNOT_RESUME) {
+            result.put("failureReason", "restart");
+            result.put("message", "Android could not resume this update. Restart the download.");
+        } else if (reason == DownloadManager.ERROR_FILE_ERROR) {
+            result.put("failureReason", "file");
+            result.put("message", "Android could not save the update. Check storage, then retry.");
+        } else {
+            result.put("failureReason", "network");
+            result.put("message", "The connection was interrupted. Reconnect, then retry.");
+        }
+    }
+
+    private void addDownloadPaused(JSObject result, Cursor cursor) {
+        int reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+        result.put("status", "paused");
+        result.put("pauseReasonCode", reason);
+        if (reason == DownloadManager.PAUSED_QUEUED_FOR_WIFI) {
+            result.put("pauseReason", "wifi");
+            result.put("message", "Waiting for Wi-Fi. Connect to Wi-Fi to continue this update.");
+        } else if (reason == DownloadManager.PAUSED_WAITING_TO_RETRY) {
+            result.put("pauseReason", "network");
+            result.put("message", "The connection is being retried. Keep an internet connection available.");
+        } else if (reason == DownloadManager.PAUSED_WAITING_FOR_NETWORK) {
+            result.put("pauseReason", "offline");
+            result.put("message", "Waiting for an internet connection.");
+        } else {
+            result.put("pauseReason", "queued");
+            result.put("message", "Android is waiting to continue the update.");
+        }
     }
 
     @PluginMethod
@@ -246,10 +303,10 @@ public class AppUpdatePlugin extends Plugin {
             long version = preferences().getLong(VERSION, -1);
             File apk = apkFile(version);
             try {
-                verifyPackage(apk, version);
+                verifyPackage(apk, version, preferences().getString(CHECKSUM, ""));
             } catch (Exception e) {
                 downloads().remove(preferences().getLong(DOWNLOAD_ID, -1));
-                preferences().edit().remove(DOWNLOAD_ID).remove(VERSION).apply();
+                preferences().edit().remove(DOWNLOAD_ID).remove(VERSION).remove(CHECKSUM).apply();
                 call.reject("Downloaded update failed package verification: " + e.getMessage(), "INVALID_APK", e);
                 return;
             }
@@ -278,7 +335,10 @@ public class AppUpdatePlugin extends Plugin {
     }
 
     @SuppressWarnings("deprecation")
-    private void verifyPackage(File apk, long expectedVersion) throws Exception {
+    private void verifyPackage(File apk, long expectedVersion, String expectedSha256) throws Exception {
+        if (!expectedSha256.isEmpty() && !expectedSha256.equals(sha256(apk))) {
+            throw new IllegalStateException("The downloaded APK checksum does not match the release");
+        }
         PackageManager manager = getContext().getPackageManager();
         int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
@@ -308,5 +368,17 @@ public class AppUpdatePlugin extends Plugin {
         Set<Signature> leftSet = new HashSet<>(Arrays.asList(left));
         Set<Signature> rightSet = new HashSet<>(Arrays.asList(right));
         return leftSet.equals(rightSet);
+    }
+
+    private static String sha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+        }
+        StringBuilder hex = new StringBuilder(64);
+        for (byte value : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+        return hex.toString();
     }
 }

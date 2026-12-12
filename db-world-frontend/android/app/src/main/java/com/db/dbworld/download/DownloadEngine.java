@@ -183,13 +183,22 @@ final class DownloadEngine {
     }
 
     private void interruptNow(String reason) {
+        interruptNow(reason, true);
+    }
+
+    void serviceStopped() {
+        runIo(() -> interruptNow("Download service stopped while idle.", false));
+    }
+
+    private void interruptNow(String reason, boolean markPolicyPausedInterrupted) {
         permittedToRun = false;
         stopPolling();
         try { if (daemon != null) daemon.rpc().pauseAll(); } catch (Exception ignored) {}
         try {
             if (store != null) {
                 for (JSONObject m : store.all()) {
-                    if (!isTerminal(m.optString("status")) && !m.optBoolean("manualPaused")) {
+                    if (!isTerminal(m.optString("status")) && !m.optBoolean("manualPaused")
+                            && (markPolicyPausedInterrupted || !m.optBoolean("policyPaused"))) {
                         String gid = m.optString("gid");
                         store.patch(gid, map("status", "paused", "interrupted", true, "errorMessage", reason));
                         emit("downloadStateChanged", store.get(gid), null);
@@ -245,25 +254,26 @@ final class DownloadEngine {
         }
     }
 
-    private boolean policyAllowsTransfer() {
+    private String policyBlockReason() {
         ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (manager == null || manager.getActiveNetwork() == null) return false;
+        if (manager == null || manager.getActiveNetwork() == null) return "offline";
         NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());
         if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return false;
-        if (isWifiOnly() && !isUnmetered()) return false;
+                || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return "offline";
+        if (isWifiOnly() && !isUnmetered()) return "wifi-only";
         android.os.PowerManager power = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
-        if (power != null && power.isPowerSaveMode()) return false;
+        if (power != null && power.isPowerSaveMode()) return "battery-saver";
         Intent battery = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (battery == null) return true;
+        if (battery == null) return null;
         int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
         int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
         boolean plugged = battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
-        return plugged || level < 0 || scale <= 0 || level * 100L > scale * 15L;
+        return plugged || level < 0 || scale <= 0 || level * 100L > scale * 15L ? null : "low-battery";
     }
 
     private void applyPolicyNow() throws IOException {
-        boolean allow = permittedToRun && policyAllowsTransfer();
+        String blockReason = permittedToRun ? policyBlockReason() : "service-restricted";
+        boolean allow = permittedToRun && blockReason == null;
         Map<String, JSONObject> live = liveStatuses();
         for (JSONObject m : store.all()) {
             String gid = m.optString("gid");
@@ -273,10 +283,13 @@ final class DownloadEngine {
             boolean paused = "paused".equals(state.optString("status"));
             if (!allow || m.optBoolean("manualPaused")) {
                 if (!paused) daemon.rpc().pause(gid);
-                store.patch(gid, map("policyPaused", !allow && !m.optBoolean("manualPaused")));
+                store.patch(gid, map(
+                        "policyPaused", !allow && !m.optBoolean("manualPaused"),
+                        "policyReason", !allow && !m.optBoolean("manualPaused") ? blockReason : ""));
             } else if (paused) {
                 daemon.rpc().unpause(gid);
-                store.patch(gid, map("status", "pending", "policyPaused", false, "interrupted", false));
+                store.patch(gid, map("status", "pending", "policyPaused", false,
+                        "policyReason", "", "interrupted", false));
             }
         }
     }
@@ -367,7 +380,8 @@ final class DownloadEngine {
                     call.reject(initError != null ? initError : "Download engine unavailable");
                     return;
                 }
-                boolean startPaused = !policyAllowsTransfer();
+                String policyReason = policyBlockReason();
+                boolean startPaused = !permittedToRun || policyReason != null;
                 String gid = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
                 File staging = new File(downloadDir, gid);
                 if (!staging.mkdirs() && !staging.isDirectory()) throw new IOException("Cannot create download staging directory");
@@ -399,6 +413,7 @@ final class DownloadEngine {
                 meta.put("checksumVerified", false);
                 meta.put("manualPaused", false);
                 meta.put("policyPaused", startPaused);
+                meta.put("policyReason", startPaused ? (policyReason == null ? "service-restricted" : policyReason) : "");
                 meta.put("status", startPaused ? "paused" : "pending");
                 meta.put("bytesTotal", 0);
                 meta.put("localUri", "");
@@ -553,7 +568,8 @@ final class DownloadEngine {
     private void pauseGid(String gid) throws Exception {
         pausing.add(gid); // stop the poller emitting progress for it right away
         requireMeta(gid);
-        store.patch(gid, map("manualPaused", true, "status", "paused", "interrupted", false));
+        store.patch(gid, map("manualPaused", true, "status", "paused",
+                "policyPaused", false, "policyReason", "", "interrupted", false));
         if (daemon.isRunning()) { daemon.rpc().pause(gid); daemon.rpc().saveSession(); }
         emit("downloadStateChanged", store.get(gid), null);
         startPolling();
@@ -564,6 +580,12 @@ final class DownloadEngine {
         pausing.remove(gid);
         startForegroundServiceSafe(1);
         store.patch(gid, map("manualPaused", false, "interrupted", false, "errorMessage", ""));
+        String blockReason = policyBlockReason();
+        if (blockReason != null) {
+            store.patch(gid, map("status", "paused", "policyPaused", true, "policyReason", blockReason));
+            emit("downloadStateChanged", store.get(gid), null);
+            return;
+        }
         if (!daemon.ensureStarted(concurrentLimit())) throw new IOException("Download engine unavailable");
         recoverQueue();
         applyPolicyNow();
@@ -867,7 +889,8 @@ final class DownloadEngine {
         long speed = o.optLong("downloadSpeed", 0);
         int progress = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
         String title = meta.optString("title", meta.optString("fileName", "Download"));
-        DownloadNotifier.showProgress(getContext(), gid, title, status, progress, speed, done, total);
+        DownloadNotifier.showProgress(getContext(), gid, title, status, progress, speed, done, total,
+                meta.optString("policyReason", ""));
     }
 
     // ─── completion / publishing ────────────────────────────────────────────
@@ -1051,6 +1074,7 @@ final class DownloadEngine {
         o.put("interrupted", meta.optBoolean("interrupted"));
         o.put("pauseReason", meta.optBoolean("manualPaused") ? "manual" :
                 meta.optBoolean("interrupted") ? "interrupted" : meta.optBoolean("policyPaused") ? "policy" : "");
+        o.put("policyReason", meta.optString("policyReason", ""));
         o.put("checksumVerified", meta.optBoolean("checksumVerified"));
         if (meta.optBoolean("interrupted")) o.put("errorMessage", meta.optString("errorMessage"));
         return o;

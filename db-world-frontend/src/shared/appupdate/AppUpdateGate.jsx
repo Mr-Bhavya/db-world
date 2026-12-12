@@ -165,7 +165,9 @@ export default function AppUpdateGate() {
         if (!info.apkUrl) throw new Error('Update download URL is missing');
         const base = getApiBaseUrl();
         const url = info.apkUrl.startsWith('http') ? info.apkUrl : `${base}${info.apkUrl}`;
-        const state = await AppUpdate.downloadApk({ url, versionCode: info.versionCode });
+        const state = await AppUpdate.downloadApk({
+          url, versionCode: info.versionCode, sha256: info.sha256 || '',
+        });
         setDownload(state);
       }
     } catch (cause) {
@@ -173,8 +175,10 @@ export default function AppUpdateGate() {
       if (cause?.code === 'INVALID_APK') {
         setDownload(null);
         setError('The downloaded update could not be verified. Please download it again.');
+      } else if (cause?.code === 'DOWNLOAD_START_FAILED') {
+        setError('Android could not start the download. Check your storage space, then retry.');
       } else {
-        setError('Update failed. Check your connection and storage, then try again.');
+        setError('Could not reach the update server. Reconnect, then try again.');
       }
     } finally {
       setBusy(false);
@@ -195,7 +199,7 @@ export default function AppUpdateGate() {
     : needsPerm
       ? { tone: 'warning', text: 'Allow “Install unknown apps” for DB-World in the settings that just opened, then tap Install again.' }
     : download?.status === 'paused'
-      ? { tone: 'warning', text: 'Download paused. Android will resume it when conditions allow.' }
+      ? { tone: 'warning', text: download?.message || 'Android is waiting to continue the update.' }
     : downloading
       ? { tone: 'warning', text: 'Downloading in the background. Reopen the app to return to this screen.' }
       : info.mandatory

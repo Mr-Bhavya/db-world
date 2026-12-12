@@ -32,7 +32,7 @@ class AppUpdateControllerTest {
 
     private static AppVersionInfo release() {
         return new AppVersionInfo(29822782L, "3.0.29", AppUpdateService.DOWNLOAD_PATH,
-                true, 0L, "", 40184576L, "all");
+                true, 0L, "", 40184576L, "all", "a".repeat(64));
     }
 
     private static String cacheControl(ResponseEntity<?> response) {

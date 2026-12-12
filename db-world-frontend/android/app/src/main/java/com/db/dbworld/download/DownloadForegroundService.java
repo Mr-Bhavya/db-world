@@ -140,7 +140,7 @@ public class DownloadForegroundService extends Service {
 
     @Override
     public void onDestroy() {
-        if (!interruptionReported) DownloadEngine.get(this).interrupt("Download service interrupted. Recovery is scheduled.");
+        if (!interruptionReported) DownloadEngine.get(this).serviceStopped();
         stopInternal(false);
         super.onDestroy();
     }

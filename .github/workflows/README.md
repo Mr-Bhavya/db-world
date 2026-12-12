@@ -24,6 +24,8 @@ update flow, rollback and setup.
   matching APK.
 - Frontend deployment waits for a selected backend deployment. The Android publish job waits for the
   APK and every selected deployment; only it has `contents: write`.
+- The Android CDN job writes the versioned APK and the same `version.json` atomically, then the
+  GitHub Release archives those exact files.
 - The live-update key and signing jobs never check out repository code.
 
 ## Local release-order check

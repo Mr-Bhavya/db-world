@@ -262,6 +262,10 @@ public final class SettingsCatalog {
              "Stops every install from downloading a new live bundle. Use while investigating a bad "
              + "release; installed bundles still roll back on their own if they fail to start.",
              false, 1),
+        str(APK_MANIFEST_URL, C_APP_UPDATE, "APK release manifest URL",
+            "One authoritative HTTPS version.json. The default serves the latest APK from the "
+            + "app-owned CDN. Change it to the GitHub Release manifest URL for an explicit fallback.",
+            "https://cdn.db-world.in/version.json", false, 2),
 
         // ── Media Ingestion ───────────────────────────────────────────────
         bool(INGESTION_TRACK_REVIEW_ENABLED, C_INGESTION, "Track review enabled",

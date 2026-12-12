@@ -4,6 +4,7 @@ import com.db.dbworld.app.admin.config.dto.SettingCategoryDto;
 import com.db.dbworld.app.admin.config.dto.SettingDto;
 import com.db.dbworld.app.admin.config.entity.AppConfigEntity;
 import com.db.dbworld.app.admin.config.entity.ConfigValueType;
+import com.db.dbworld.app.admin.config.registry.ConfigKeys;
 import com.db.dbworld.app.admin.config.registry.SettingDefinition;
 import com.db.dbworld.app.admin.config.registry.SettingsCatalog;
 import com.db.dbworld.app.admin.config.repository.AppConfigRepository;
@@ -183,18 +184,21 @@ public class SettingsService {
         if (value.isEmpty()) {
             return;
         }
-        if (key.endsWith(".base-url")) {
+        if (key.endsWith(".base-url") || key.equals(ConfigKeys.APK_MANIFEST_URL)) {
+            URI uri;
             try {
-                URI uri = URI.create(value);
-                if (!"http".equalsIgnoreCase(uri.getScheme())
-                        && !"https".equalsIgnoreCase(uri.getScheme())) {
-                    throw new IllegalArgumentException(key + " must use http or https");
-                }
-                if (uri.getHost() == null || value.contains("\n") || value.contains("\r")) {
-                    throw new IllegalArgumentException(key + " must be an absolute URL");
-                }
+                uri = URI.create(value);
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException(key + " must be a valid absolute http(s) URL", e);
+            }
+            if (key.equals(ConfigKeys.APK_MANIFEST_URL) && !"https".equalsIgnoreCase(uri.getScheme())) {
+                throw new IllegalArgumentException(key + " must use https");
+            }
+            if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
+                throw new IllegalArgumentException(key + " must be a valid absolute http(s) URL");
+            }
+            if (uri.getHost() == null || value.contains("\n") || value.contains("\r")) {
+                throw new IllegalArgumentException(key + " must be an absolute URL");
             }
         } else if (key.startsWith("ipo.") && key.endsWith("-path")
                 && (!value.startsWith("/") || value.contains("\n") || value.contains("\r"))) {

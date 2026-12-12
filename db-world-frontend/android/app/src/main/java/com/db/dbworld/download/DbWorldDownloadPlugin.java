@@ -64,6 +64,16 @@ public class DbWorldDownloadPlugin extends Plugin {
 
     @PermissionCallback private void storageResult(PluginCall call) { requestNotifications(call); }
 
+    @PluginMethod public void requestStoragePermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT > 28 || getPermissionState("storage") == PermissionState.GRANTED) {
+            call.resolve(permissionStatus());
+        } else {
+            requestPermissionForAlias("storage", call, "storageOnlyResult");
+        }
+    }
+
+    @PermissionCallback private void storageOnlyResult(PluginCall call) { call.resolve(permissionStatus()); }
+
     private void requestNotifications(PluginCall call) {
         if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
             requestPermissionForAlias("notifications", call, "permissionsResult");
@@ -96,6 +106,7 @@ public class DbWorldDownloadPlugin extends Plugin {
         status.put("notifications", notifications ? "granted" :
                 Build.VERSION.SDK_INT >= 33 ? getPermissionState("notifications").toString() : "denied");
         status.put("storage", storage ? "granted" : getPermissionState("storage").toString());
+        status.put("storageRequired", Build.VERSION.SDK_INT <= 28);
         status.put("downloads", storage ? "granted" : "denied");
         status.put("batteryOptimization", power != null && power.isIgnoringBatteryOptimizations(ctx.getPackageName())
                 ? "unrestricted" : "optimized");
@@ -129,7 +140,17 @@ public class DbWorldDownloadPlugin extends Plugin {
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName()) : appSettings();
                 break;
             case "location": intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS); break;
-            case "battery": intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS); break;
+            case "battery":
+                intent = Build.VERSION.SDK_INT >= 23
+                        ? new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + getContext().getPackageName()))
+                        : new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                break;
+            case "power-saver":
+                intent = Build.VERSION.SDK_INT >= 21
+                        ? new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                        : appSettings();
+                break;
             case "installation":
                 intent = Build.VERSION.SDK_INT >= 26 ? new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + getContext().getPackageName())) : appSettings();
@@ -138,18 +159,24 @@ public class DbWorldDownloadPlugin extends Plugin {
             default: call.reject("Unknown settings section"); return;
         }
         boolean opened = false;
+        boolean directPrompt = "battery".equals(section) && Build.VERSION.SDK_INT >= 23;
         try {
             getContext().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             opened = true;
         } catch (RuntimeException first) {
             try {
-                getContext().startActivity(appSettings().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent fallback = "battery".equals(section)
+                        ? new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        : appSettings();
+                getContext().startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 opened = true;
+                directPrompt = false;
             } catch (RuntimeException ignored) { }
         }
         JSObject result = new JSObject();
         result.put("opened", opened);
         result.put("section", section);
+        result.put("directPrompt", directPrompt);
         call.resolve(result);
     }
 

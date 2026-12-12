@@ -106,6 +106,7 @@ public final class ConfigKeys {
     // (hash of install id and bundle id, 0 to 99) is below the percentage and the rollout is not paused.
     public static final String LIVE_UPDATE_ROLLOUT_PERCENT          = "app-update.live.rollout-percent";
     public static final String LIVE_UPDATE_PAUSED                   = "app-update.live.paused";
+    public static final String APK_MANIFEST_URL                     = "app-update.apk.manifest-url";
 
     // Media Ingestion — interactive audio/subtitle track review (opt-in per job).
     public static final String INGESTION_TRACK_REVIEW_ENABLED         = "ingestion.track-review.enabled";

@@ -173,8 +173,11 @@ export function useDownloads() {
   // instead of dwelling on "pending" while Fetch re-queues and negotiates the range.
   const resume = useCallback(async (id) => {
     setDownloads(prev => prev.map(d =>
-      d.downloadId === id ? { ...d, status: 'running', _resuming: true, speedBytesPerSec: 0 } : d));
-    try { await DbWorldDownload.resumeDownload({ downloadId: id }); }
+      d.downloadId === id ? { ...d, _resuming: true, speedBytesPerSec: 0 } : d));
+    try {
+      await DbWorldDownload.resumeDownload({ downloadId: id });
+      await refresh();
+    }
     catch (failure) { await refresh(); throw failure; }
   }, [refresh]);
 
@@ -210,7 +213,7 @@ export function useDownloads() {
   const resumeAll = useCallback(async () => {
     const ids = downloadsRef.current.filter(d => d.status === 'paused').map(d => d.downloadId);
     setDownloads(prev => prev.map(d =>
-      d.status === 'paused' ? { ...d, status: 'running', _resuming: true, speedBytesPerSec: 0 } : d));
+      d.status === 'paused' ? { ...d, _resuming: true, speedBytesPerSec: 0 } : d));
     try {
       await runDownloadBatch(ids, id => DbWorldDownload.resumeDownload({ downloadId: id }));
     } finally { await refresh(); }
@@ -220,12 +223,13 @@ export function useDownloads() {
     setWifiOnly(next);
     try {
       await DbWorldDownload.setNetworkPolicy({ wifiOnly: next });
+      await refresh();
     } catch (e) {
       console.error('[useDownloads] setNetworkPolicy failed', e);
       setError(e);
       setWifiOnly(prev => !prev); // revert on failure
     }
-  }, []);
+  }, [refresh]);
 
   const setConcurrency = useCallback(async (next) => {
     const prev = concurrency;

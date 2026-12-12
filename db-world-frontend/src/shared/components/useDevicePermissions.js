@@ -76,6 +76,10 @@ export default function useDevicePermissions() {
           if (status?.notifications === 'denied') await openSettings('notifications');
           else await push.enable();
           break;
+        case 'storage':
+          if (status?.storage === 'denied') await openSettings('app');
+          else await DbWorldDownload.requestStoragePermission();
+          break;
         case 'location':
           if (status?.location === 'granted' && !status.locationServicesEnabled) await openSettings('location');
           else if (status?.locationRequestState === 'prompt') {

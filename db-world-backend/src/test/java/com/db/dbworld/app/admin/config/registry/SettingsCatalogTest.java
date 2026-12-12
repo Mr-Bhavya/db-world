@@ -44,7 +44,7 @@ class SettingsCatalogTest {
     @Test
     void catalogCoversExpectedKeyCount() {
         // 10 recommend + 9 tracking + 1 weather + 3 cdn + 2 wallet + 5 cinema + 34 ipo + 3 push
-        //   + 4 media-ingestion + 1 media-library + 2 scheduler + 2 system-health + 2 app-update = 74
+        //   + 4 media-ingestion + 1 media-library + 2 scheduler + 2 system-health + 3 app-update = 75
         // (cinema: record auto-publish-on-media; ipo: sources-enabled + 4 per-source base URLs
         //  [ipoguru, nse, chittorgarh, investorgain] + investorgain-fetch-budget + hide-listed-after-days
         //  + notify-window-start-hour + notify-window-end-hour + market-holidays + market-holidays-auto
@@ -53,7 +53,8 @@ class SettingsCatalogTest {
         //  push: enabled + ipo-topic + ttl-seconds; ingestion: track-review enabled + timeout
         //  + processing-threads + storyboard-enabled; media-library: MediaSync max removal %;
         //  scheduler: run-history retention days + the shorter retention for frequent jobs;
-        //  system-health: alerts-enabled + alert-on-warn; app-update: live rollout percent + paused)
-        assertThat(SettingsCatalog.ALL).hasSize(74);
+        //  system-health: alerts-enabled + alert-on-warn; app-update: live rollout percent + paused
+        //  + APK manifest URL)
+        assertThat(SettingsCatalog.ALL).hasSize(75);
     }
 }

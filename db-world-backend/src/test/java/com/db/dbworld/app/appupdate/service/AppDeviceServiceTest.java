@@ -57,7 +57,7 @@ class AppDeviceServiceTest {
     }
 
     private static AppVersionInfo latest(String audience) {
-        return new AppVersionInfo(1000L, "3.2.0", "/api/app/download", false, 500L, "", 0L, audience);
+        return new AppVersionInfo(1000L, "3.2.0", "/api/app/download", false, 500L, "", 0L, audience, "");
     }
 
     @Test

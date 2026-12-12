@@ -26,7 +26,7 @@ public final class DownloadRecoveryJob extends JobService {
                 engine.interrupt("Scheduled recovery paused at Android's background work limit.");
                 finish(true);
             } else if (!engine.isPolling()) {
-                engine.interrupt("Waiting for network or battery conditions to allow recovery.");
+                engine.serviceStopped();
                 finish(engine.hasRecoverableWork());
             } else handler.postDelayed(this, 5_000L);
         }
@@ -70,7 +70,7 @@ public final class DownloadRecoveryJob extends JobService {
         handler.removeCallbacks(check);
         parameters = null;
         if (!DownloadForegroundService.isRunning()) {
-            DownloadEngine.get(this).interrupt("Android deferred recovery until network and battery conditions permit.");
+            DownloadEngine.get(this).serviceStopped();
         }
         return DownloadEngine.get(this).hasRecoverableWork();
     }
@@ -85,7 +85,7 @@ public final class DownloadRecoveryJob extends JobService {
     @Override public void onDestroy() {
         handler.removeCallbacks(check);
         if (parameters != null && !DownloadForegroundService.isRunning()) {
-            DownloadEngine.get(this).interrupt("Android stopped scheduled recovery.");
+            DownloadEngine.get(this).serviceStopped();
         }
         parameters = null;
         super.onDestroy();

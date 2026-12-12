@@ -46,8 +46,8 @@ class SettingsServiceTest {
         // 44 as before + 6 IPO notification-hygiene knobs (gmp-notify-enabled, gmp-min-absolute,
         // cooldown-hours, max-per-day, digest-threshold, investorgain-fetch-budget)
         // + 2 scheduler run-history retention knobs + the MediaSync max-removal guard
-        // + 2 host health alert switches + 2 live-bundle rollout knobs.
-        assertThat(after1).isEqualTo(74);
+        // + 2 host health alert switches + 2 live-bundle rollout knobs + the APK manifest URL.
+        assertThat(after1).isEqualTo(75);
     }
 
     @Test
@@ -114,6 +114,17 @@ class SettingsServiceTest {
         assertThatThrownBy(() -> service.update(ConfigKeys.IPO_NSE_BASE_URL, "ftp://nse.test", "t"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("absolute http(s)");
+    }
+
+    @Test
+    void update_apkManifestUrlIsLiveEditableAndMustUseHttps() {
+        service.update(ConfigKeys.APK_MANIFEST_URL,
+                "https://github.com/Mr-Bhavya/db-world/releases/latest/download/version.json", "admin");
+        assertThat(service.getString(ConfigKeys.APK_MANIFEST_URL)).endsWith("/version.json");
+        assertThatThrownBy(() -> service.update(
+                ConfigKeys.APK_MANIFEST_URL, "http://cdn.db-world.in/version.json", "admin"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must use https");
     }
 
     @Test

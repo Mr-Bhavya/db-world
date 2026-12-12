@@ -40,7 +40,7 @@ final class DownloadNotifier {
 
     @SuppressLint("MissingPermission") // POST_NOTIFICATIONS is declared + requested by the plugin
     static void showProgress(Context ctx, String gid, String title, String status,
-                             int progress, long speed, long done, long total) {
+                             int progress, long speed, long done, long total, String policyReason) {
         if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return;
         DownloadForegroundService.ensureChannel(ctx);
 
@@ -57,7 +57,7 @@ final class DownloadNotifier {
 
         // Both views lead with state and estimated time remaining.
         String headline;
-        if (paused)                       headline = "Paused" + (sized ? " · " + pct + "%" : "");
+        if (paused)                       headline = pauseHeadline(policyReason, sized, pct);
         else if (!running)                headline = "Queued";
         else if (speed <= 0 && done == 0) headline = "Connecting…";
         else if (speed <= 0)              headline = (sized ? pct + "% · " : "") + "Waiting for data…";
@@ -220,6 +220,18 @@ final class DownloadNotifier {
         i = Math.max(0, Math.min(i, u.length - 1));
         double v = b / Math.pow(1024, i);
         return String.format(Locale.US, i == 0 ? "%.0f %s" : "%.1f %s", v, u[i]);
+    }
+
+    private static String pauseHeadline(String reason, boolean sized, int pct) {
+        String label = switch (reason) {
+            case "offline" -> "Waiting for internet";
+            case "wifi-only" -> "Waiting for Wi-Fi";
+            case "battery-saver" -> "Battery Saver is on";
+            case "low-battery" -> "Battery below 15%";
+            case "service-restricted" -> "Android paused this download";
+            default -> "Paused";
+        };
+        return label + (sized ? " · " + pct + "%" : "");
     }
 
     private static String fmtSpeed(long bytesPerSec) {

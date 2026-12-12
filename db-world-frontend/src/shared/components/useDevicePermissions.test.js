@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   effects: [], states: [], refs: [], cursor: 0, refCursor: 0,
   getPermissionStatus: vi.fn(), checkPermissions: vi.fn(), requestPermissions: vi.fn(),
-  addListener: vi.fn(), openSettings: vi.fn(), enable: vi.fn(),
+  requestStoragePermission: vi.fn(), addListener: vi.fn(), openSettings: vi.fn(), enable: vi.fn(),
 }));
 vi.mock('react', () => ({
   useCallback: callback => callback,
@@ -42,6 +42,7 @@ beforeEach(() => {
   mocks.checkPermissions.mockResolvedValue({ coarseLocation: 'prompt' });
   mocks.addListener.mockResolvedValue({ remove: vi.fn() });
   mocks.openSettings.mockResolvedValue({ opened: true });
+  mocks.requestStoragePermission.mockResolvedValue({ storage: 'granted' });
   vi.stubGlobal('window', { dispatchEvent: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -81,6 +82,18 @@ it('opens settings rather than repeating a blocked permission request', async ()
   await useHarness().run('location');
   expect(mocks.openSettings).toHaveBeenCalledWith({ section: 'app' });
   expect(mocks.requestPermissions).not.toHaveBeenCalled();
+  cleanup();
+});
+
+it('requests legacy storage permission only while Android can still show its prompt', async () => {
+  mocks.getPermissionStatus.mockResolvedValue({
+    notifications: 'granted', storageRequired: true, storage: 'prompt',
+    location: 'granted', locationServicesEnabled: true,
+  });
+  useHarness(); const cleanup = mocks.effects[0]();
+  await settle();
+  await useHarness().run('storage');
+  expect(mocks.requestStoragePermission).toHaveBeenCalledOnce();
   cleanup();
 });
 

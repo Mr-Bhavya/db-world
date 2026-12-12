@@ -47,6 +47,14 @@ const DEVICE_STATUS = {
   failed: [ErrorOutline, 'error', 'errorBg'],
   cancelled: [ErrorOutline, 'warning', 'warningBg'],
 };
+
+const policyMessage = (reason) => ({
+  offline: 'Connect to the internet. The download will continue when the connection is stable.',
+  'wifi-only': 'Wi-Fi-only is on. Connect to Wi-Fi or allow mobile data for this download.',
+  'battery-saver': 'Battery Saver is on. Turn it off, or resume after disabling it.',
+  'low-battery': 'Battery is below 15%. Connect a charger to continue.',
+  'service-restricted': 'Android restricted the download service. Open DB World and try again.',
+}[reason] || 'Android paused this download. Your partial file is safe.');
 const SOURCE_OPTIONS = [
   ['cinema', 'Cinema', MovieRounded],
   ['downloader', 'Media Downloader', Downloading],
@@ -400,7 +408,7 @@ export default function DownloadCenter() {
                   eta: item.status === 'paused' ? null : item.etaSeconds,
                   paused: item.status === 'paused',
                   message: item.interrupted ? 'Paused by Android. Resume when ready.'
-                    : item.pauseReason === 'policy' ? 'Waiting for an allowed network'
+                    : item.pauseReason === 'policy' ? policyMessage(item.policyReason)
                       : { pending: 'Waiting to start', paused: 'Paused' }[item.status],
                 } : null;
                 let mainAction = null;
@@ -435,11 +443,23 @@ export default function DownloadCenter() {
                     compact
                   >
                     {item.status === 'paused' && (
-                      <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        {item.interrupted ? 'Android interrupted this transfer. Your partial file is kept; resume to continue.'
-                          : item.pauseReason === 'policy' ? 'Waiting for an allowed network. Check Wi-Fi-only settings.'
-                            : 'Paused by you. Resume when ready.'}
-                      </Typography>
+                      <Box sx={{ mt: 1 }}>
+                        <Typography variant="body2" color="text.secondary">
+                          {item.interrupted ? 'Android interrupted this transfer. Your partial file is kept; resume to continue.'
+                            : item.pauseReason === 'policy' ? policyMessage(item.policyReason)
+                              : 'Paused by you. Resume when ready.'}
+                        </Typography>
+                        {item.policyReason === 'wifi-only' && (
+                          <Button size="small" onClick={() => device.toggleWifiOnly(false)} sx={{ mt: 0.5, minHeight: 36, px: 1 }}>
+                            Allow mobile data
+                          </Button>
+                        )}
+                        {item.policyReason === 'battery-saver' && (
+                          <Button size="small" onClick={() => DbWorldDownload.openSettings({ section: 'power-saver' })} sx={{ mt: 0.5, minHeight: 36, px: 1 }}>
+                            Open Battery Saver
+                          </Button>
+                        )}
+                      </Box>
                     )}
                     {item.status === 'handed_off' && <Alert severity="info" icon={<Download />} sx={{ mt: 0.75, py: 0 }}>Close this entry after the browser transfer finishes.</Alert>}
                   </DownloadCard>

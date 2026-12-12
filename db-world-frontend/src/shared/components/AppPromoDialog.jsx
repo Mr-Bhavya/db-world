@@ -23,7 +23,6 @@ export default function AppPromoDialog({
   return (
     <SheetDialog
       open={open}
-      asSheet={false}
       aria-labelledby={titleId}
       aria-describedby={subtitle ? descriptionId : undefined}
       disableEscapeKeyDown={!dismissible || busy}
@@ -45,7 +44,8 @@ export default function AppPromoDialog({
           <Typography component="h2" id={titleId} sx={{ fontWeight: 800, fontSize: '1.15rem', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{title}</Typography>
           <Typography sx={{ mt: 0.25, color: T.textMuted, fontSize: '0.78rem' }}>DB World for Android</Typography>
         </Box>
-        {dismissible && <Tooltip title="Close"><span><IconButton disabled={busy} onClick={onClose} aria-label="Close" sx={{ color: T.textMuted, width: 44, height: 44 }}><CloseRoundedIcon /></IconButton></span></Tooltip>}
+        {dismissible && <Tooltip title="Close"><span><IconButton disabled={busy} onClick={onClose} aria-label="Close"
+          sx={{ color: T.textMuted, width: 44, height: 44, '&:hover': { bgcolor: T.bg, color: T.text, boxShadow: `inset 0 0 0 1px ${T.borderHover}` } }}><CloseRoundedIcon /></IconButton></span></Tooltip>}
       </Stack>
 
       <Box sx={{ overflowY: 'auto', minHeight: 0, px: { xs: 2, sm: 3 }, py: 2.5 }}>
@@ -59,7 +59,13 @@ export default function AppPromoDialog({
           </Stack>)}
         </Stack>}
 
-        {body && <Box sx={{ mt: 2, pt: 2, borderTop: `1px solid ${T.border}`, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: T.textMuted, fontSize: '0.85rem', lineHeight: 1.65 }}>{body}</Box>}
+        {body && <Box component="details" sx={{ mt: 2, pt: 1.5, borderTop: `1px solid ${T.border}`, color: T.textMuted, fontSize: '0.85rem', lineHeight: 1.65,
+          '& summary': { cursor: 'pointer', color: T.text, fontWeight: 700, listStylePosition: 'inside' },
+          '& > div': { mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+        }}>
+          <summary>What is new</summary>
+          <div>{body}</div>
+        </Box>}
 
         {note && <Alert severity={note.tone === 'error' ? 'error' : note.tone === 'success' ? 'success' : 'warning'} sx={{ mt: 2, borderRadius: 1, overflowWrap: 'anywhere' }} role={note.tone === 'error' ? 'alert' : 'status'}>{note.text}</Alert>}
 
@@ -77,7 +83,8 @@ export default function AppPromoDialog({
         <Stack direction={{ xs: 'column', sm: 'row-reverse' }} gap={1}>
           <Button onClick={onPrimary} disabled={busy || primaryDisabled} variant="contained" disableElevation startIcon={primaryIcon}
             sx={{ flex: 1, minHeight: 48, borderRadius: 1, textTransform: 'none', fontWeight: 750, bgcolor: T.actionPrimary, color: T.actionOnPrimary, '&:hover': { bgcolor: T.actionPrimaryHover } }}>{primaryLabel}</Button>
-          {secondaryLabel && !busy && <Button onClick={onSecondary} sx={{ minHeight: 44, px: 2, color: T.textMuted, textTransform: 'none' }}>{secondaryLabel}</Button>}
+          {secondaryLabel && !busy && <Button onClick={onSecondary}
+            sx={{ minHeight: 44, px: 2, color: T.textMuted, textTransform: 'none', '&:hover': { bgcolor: T.bg, color: T.text, boxShadow: `inset 0 0 0 1px ${T.borderHover}` } }}>{secondaryLabel}</Button>}
         </Stack>
         {dismissLongLabel && onDismissLong && !busy && <Button onClick={onDismissLong} startIcon={dismissLongIcon} fullWidth
           sx={{ mt: 0.5, minHeight: 44, color: T.textMuted, fontSize: '0.8rem', textTransform: 'none' }}>{dismissLongLabel}</Button>}

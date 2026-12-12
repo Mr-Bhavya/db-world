@@ -11,7 +11,7 @@ workflows:
 |-----------|---------------|
 | Backend | arm64 container image pushed to GHCR, then run on the Pi with `dbworld-compose deploy app <tag>` (self-hosted runner) |
 | Frontend | Cloudflare Workers static assets (`db-world-frontend/wrangler.jsonc`), plus a signed live-update bundle for the Android app |
-| Android | Signed APK and `version.json` published as GitHub Release `v<version>` |
+| Android | Signed APK and the same `version.json` published at `https://cdn.db-world.in` and archived in GitHub Release `v<version>` |
 
 ## Branches
 
@@ -91,9 +91,18 @@ Existing installs need one normal APK update before they can receive live bundle
 
 **APK update.** The update prompt asks before downloading. Android's download service continues the
 transfer in the background. The app checks the package name, versionCode and signing certificate
-before opening the installer, and Android verifies the APK again during installation. The user
-confirms the install and may need to allow the app to install packages. Updates are required only for
-installs below `min_supported_code`.
+and the manifest SHA-256 before opening the installer. Android verifies the APK again during
+installation. The user confirms the install and may need to allow the app to install packages.
+Updates are required only for installs below `min_supported_code`.
+
+The build creates one `version.json`. It identifies the current version, immutable APK filename,
+size and checksum. The release workflow publishes the file to `/app/db_world/releases` and
+atomically replaces `https://cdn.db-world.in/version.json`. The identical files are attached to the
+GitHub Release for audit and rollback. The backend reads exactly the manifest URL stored in the
+DB-backed Admin Settings key **APK release manifest URL** and serves that release through the stable
+`/api/app/version` and `/api/app/download` endpoints. Installed apps do not call GitHub or the CDN
+manifest directly. `versionCode` is the monotonic comparison key; `versionName` is display only.
+Replacing the root `version.json` is therefore what marks the latest release.
 
 The bundle-signing jobs never check out repository code and never publish the private key. Anyone who
 holds the Android keystore can publish executable app code, so protect the `production` environment
@@ -107,7 +116,8 @@ and its secrets.
   good tag or SHA. This publishes a new signed revision of the old code, so devices accept it. To roll
   back only the website, `npx wrangler rollback` in `db-world-frontend` also works.
 - **Android APK**: installed APKs cannot be downgraded. Publish a higher `version` with the fix and
-  delete the bad GitHub Release so new installs skip it.
+  atomically point CDN `version.json` at the corrected APK. Deleting only the GitHub Release does not
+  roll back clients while the Admin Settings manifest URL remains on the CDN.
 
 ## Prerequisites
 
@@ -118,6 +128,18 @@ Add these secrets to the `production` environment:
 - `GOOGLE_SERVICES_JSON_BASE64`: Android FCM config
 - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
   Always use the keystore that signed the installed apps, or Android rejects the update.
+- Optional GitHub Actions repository variable `APK_CDN_ROOT`; it defaults to
+  `/app/db_world/releases`. This is a filesystem path available to the self-hosted runner and cannot
+  be stored in the backend database because the release job writes it before it contacts the app.
+  The runner account must be in the server's service group so it can write this `2775` directory.
+- No `APK_MANIFEST_URL` environment variable is needed. Change **Admin Settings → App Updates →
+  APK release manifest URL**. The next manifest request observes the change immediately and clears
+  the in-memory release cache. Use the GitHub
+  `releases/latest/download/version.json` URL there for an explicit rollback.
+
+The CDN nginx vhost serves this directory read-only, with byte-range support, 4 MB/s per connection,
+long-lived caching for immutable APK filenames and `no-store` for `/version.json`. APK bytes are
+not proxied through Spring, avoiding a backend hop and server memory pressure.
 
 The Pi needs a self-hosted runner service whose sudo rule allows exactly
 `/usr/local/bin/dbworld-compose deploy app <tag>` (`sudoers.d/dbworld-deploy` in `db-world-config`),

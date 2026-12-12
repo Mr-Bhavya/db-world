@@ -18,14 +18,14 @@ import java.net.URI;
 
 /**
  * In-app updater endpoints (public — the app checks before login).
- *   GET /api/app/version   → latest build metadata (sourced from the latest GitHub Release)
- *   GET /api/app/download  → 302-redirects to the release's APK on GitHub
+ *   GET /api/app/version   → latest build metadata from the configured manifest
+ *   GET /api/app/download  → 302-redirects to the immutable release APK
  *
  * The download path is kept relative + served here so ALL installed apps (which only
  * ever build {@code <apiBase>/api/app/download}) keep working when the source moves
- * to GitHub. The native updater follows the redirect.
+ * between the app-owned CDN and its GitHub fallback. The native updater follows the redirect.
  *
- * <p><b>Why a cold cache answers 503 and not 404.</b> The release is resolved from GitHub in
+ * <p><b>Why a cold cache answers 503 and not 404.</b> The release is resolved in
  * the background, so for a moment after every restart there is simply no answer yet. That
  * used to return a bare 404 — identical to "nothing has ever been published" — with two
  * consequences: the updater treated a live release as absent and skipped it, and because the
@@ -74,7 +74,7 @@ public class AppUpdateController {
         Lookup lookup = appUpdateService.lookup();
 
         if (lookup.availability() == Availability.AVAILABLE) {
-            // 302 to the GitHub release asset; the native downloader follows the redirect.
+            // 302 to the immutable APK URL from the single version.json manifest.
             return ResponseEntity.status(HttpStatus.FOUND)
                     .location(URI.create(lookup.apkUrl()))
                     .cacheControl(NO_STORE)
