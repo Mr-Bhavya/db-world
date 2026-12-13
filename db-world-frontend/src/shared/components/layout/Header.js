@@ -276,7 +276,7 @@ BrandLogo.displayName = 'BrandLogo';
  * UNDER it by design. A page that pins something of its own — a sticky filter bar — has
  * to offset by this, or the two end up occupying the same strip.
  */
-export const HEADER_HEIGHT = { xs: 56, md: 64, xl: 72 };
+export const HEADER_HEIGHT = { xs: 52, md: 64, xl: 72 };
 
 const Header = () => {
   const muiTheme = useTheme();
@@ -325,11 +325,12 @@ const Header = () => {
     [isAdmin]
   );
 
-  // Opaque on Android so the native status bar (a flat colour) matches the header exactly
-  // instead of differing by whatever content scrolls behind a translucent fill.
-  const scrolledBg = isAndroid
-    ? (mode === 'dark' ? 'rgb(10,10,15)' : 'rgb(255,255,255)')
-    : (mode === 'dark' ? 'rgba(10,10,15,0.88)' : 'rgba(255,255,255,0.92)');
+  const scrolledBg = mode === 'dark'
+    ? 'rgba(10,10,15,0.78)'
+    : 'rgba(255,255,255,0.82)';
+  const restingEdgeBg = mode === 'dark'
+    ? 'rgba(4,4,6,0.24)'
+    : 'rgba(255,255,255,0.38)';
 
   const drawerBg =
     mode === 'dark' ? 'rgba(10,10,15,0.98)' : 'rgba(255,255,255,0.98)';
@@ -466,11 +467,12 @@ const Header = () => {
             position: 'absolute',
             left: 0,
             right: 0,
-            top: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+            top: 0,
             bottom: 0,
             pointerEvents: 'none',
-            bgcolor: scrolled ? scrolledBg : 'transparent',
-            backdropFilter: scrolled && !isAndroid ? 'blur(14px)' : 'none',
+            bgcolor: scrolled ? scrolledBg : restingEdgeBg,
+            backdropFilter: 'blur(12px) saturate(125%)',
+            WebkitBackdropFilter: 'blur(12px) saturate(125%)',
             borderBottom: scrolled ? `1px solid ${T.glassBorder}` : 'none',
             transition: isAndroid ? 'none'
               : 'background-color 0.28s ease, backdrop-filter 0.28s ease, border-color 0.28s ease',

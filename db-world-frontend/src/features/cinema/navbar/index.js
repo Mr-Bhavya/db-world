@@ -71,13 +71,16 @@ const StyledAppBar = styled(AppBar, {
     position: 'absolute',
     left: 0,
     right: 0,
-    top: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+    top: 0,
     bottom: 0,
     pointerEvents: 'none',
     background: scrolled
-      ? alpha(theme.palette.background.paper ?? '#141414', 0.97)
-      : coverColor ? 'transparent'
-        : `linear-gradient(180deg, ${alpha(theme.palette.common.black, 0.75)} 0%, transparent 100%)`,
+      ? alpha(theme.palette.background.paper ?? '#141414', 0.78)
+      : coverColor
+        ? `rgba(${coverColor}, 0.34)`
+        : alpha(theme.palette.common.black, 0.34),
+    backdropFilter: 'blur(12px) saturate(125%)',
+    WebkitBackdropFilter: 'blur(12px) saturate(125%)',
     boxShadow: scrolled ? `0 1px 0 ${alpha(theme.palette.common.white, 0.06)}` : 'none',
     transition: Capacitor.getPlatform() === 'android' ? 'none' : 'background 0.4s ease',
   },
