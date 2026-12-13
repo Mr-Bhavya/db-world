@@ -9,7 +9,7 @@
  * the top of the card deck.
  *
  * It read as intermittent because the inset is: the app hides the status bar
- * (`StatusBar.hide()` in App.jsx) and declares no overlay, so most of the time
+ * (immersive mode in MainActivity) and declares no overlay, so most of the time
  * `env(safe-area-inset-top)` resolves to 0 and the gap is only the 4px. On an Android
  * with a display cutout the WebView can still report a real inset, and the gap jumps to
  * 30px or so. Same code, different device — which is why it came and went.

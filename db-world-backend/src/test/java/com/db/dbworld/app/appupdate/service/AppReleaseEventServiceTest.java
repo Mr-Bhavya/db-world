@@ -2,13 +2,13 @@ package com.db.dbworld.app.appupdate.service;
 
 import com.db.dbworld.app.appupdate.entity.AppReleaseEventEntity;
 import com.db.dbworld.app.appupdate.repository.AppReleaseEventRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Pageable;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -48,14 +48,13 @@ class AppReleaseEventServiceTest {
 
         ArgumentCaptor<AppReleaseEventEntity> captured = ArgumentCaptor.forClass(AppReleaseEventEntity.class);
         verify(repository).save(captured.capture());
-        var state = new ObjectMapper().findAndRegisterModules().readTree(captured.getValue().getAfterState());
+        var state = new ObjectMapper().readTree(captured.getValue().getAfterState());
         assertThat(state.path("releaseAudience").asText()).isEqualTo("all");
-        assertThat(state.path("promotedAt").isMissingNode()).isFalse();
-        assertThat(state.path("promotedAt").isNumber()).isTrue();
+        assertThat(state.path("promotedAt").asText()).isEqualTo("2026-12-12T18:00:00Z");
     }
 
     private AppReleaseEventService service() {
-        return new AppReleaseEventService(repository, new ObjectMapper().findAndRegisterModules());
+        return new AppReleaseEventService(repository);
     }
 
     private static AppReleaseEventEntity event(long id, LocalDateTime occurredAt) {

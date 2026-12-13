@@ -2,12 +2,12 @@ package com.db.dbworld.app.appupdate.service;
 
 import com.db.dbworld.app.appupdate.entity.AppReleaseEventEntity;
 import com.db.dbworld.app.appupdate.repository.AppReleaseEventRepository;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,6 +15,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class AppReleaseEventService {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public record ReleaseEvent(
             long id,
@@ -33,7 +35,6 @@ public class AppReleaseEventService {
     public record HistoryPage(List<ReleaseEvent> items, Long nextCursor) {}
 
     private final AppReleaseEventRepository repository;
-    private final ObjectMapper mapper;
 
     @Transactional
     public AppReleaseEventEntity record(String action, String actor, String reason,
@@ -85,8 +86,8 @@ public class AppReleaseEventService {
             return null;
         }
         try {
-            return mapper.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
+            return MAPPER.writeValueAsString(value);
+        } catch (JacksonException e) {
             return String.valueOf(value);
         }
     }

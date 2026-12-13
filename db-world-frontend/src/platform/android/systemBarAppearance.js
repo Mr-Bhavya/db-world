@@ -20,13 +20,3 @@ export function getSystemBarAppearance(pathname, mode, override) {
     immersive: /(?:^|\/)player(?:\/|$)/.test(pathname),
   };
 }
-
-export function cinemaBarColor(rgb, fallback) {
-  const parts = String(rgb ?? '').split(',');
-  const channels = parts.map(value => Number(value.trim()));
-  if (parts.some(value => !value.trim()) || channels.length !== 3
-      || channels.some(value => !Number.isFinite(value) || value < 0 || value > 255)) {
-    return fallback;
-  }
-  return `#${channels.map(value => Math.round(value).toString(16).padStart(2, '0')).join('')}`;
-}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cinemaBarColor, getSystemBarAppearance } from './systemBarAppearance';
+import { getSystemBarAppearance } from './systemBarAppearance';
 
 describe('Android screen appearance', () => {
   it('uses the screen surface instead of the global theme to choose readable icons', () => {
@@ -15,11 +15,7 @@ describe('Android screen appearance', () => {
     expect(getSystemBarAppearance('/downloads', 'dark').immersive).toBe(false);
   });
 
-  it('rejects malformed or out-of-range artwork colors', () => {
-    expect(cinemaBarColor('20, 42, 64', '#141414')).toBe('#142a40');
-    for (const color of ['255,-1,50', '20,40', 'bad', '20,40,256', '20,,40', null]) {
-      expect(cinemaBarColor(color, '#141414')).toBe('#141414');
-    }
+  it('rejects malformed or translucent overrides', () => {
     expect(getSystemBarAppearance('/', 'light', 'transparent').color).not.toBe('transparent');
   });
 
