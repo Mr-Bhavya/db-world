@@ -150,7 +150,7 @@ public class AppUpdatePlugin extends Plugin {
     @PluginMethod
     public synchronized void downloadApk(PluginCall call) {
         String url = call.getString("url");
-        Long version = call.getLong("versionCode");
+        Long version = UpdateVersion.code(call.getLong("versionCode"), call.getInt("versionCode"));
         String checksumArg = call.getString("sha256", "");
         String expectedSha256 = checksumArg == null ? "" : checksumArg.toLowerCase(java.util.Locale.ROOT);
         Uri uri = url == null ? null : Uri.parse(url);
@@ -176,16 +176,22 @@ public class AppUpdatePlugin extends Plugin {
                 }
             }
             if (existingId != -1) downloads().remove(existingId);
-            File destination = apkFile(version);
-            if (destination.exists() && !destination.delete()) {
-                throw new IllegalStateException("Could not remove the previous update download");
+            String fileName = "db-world-update-" + version + ".apk";
+            File destinationDirectory = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (destinationDirectory != null) {
+                File destination = new File(destinationDirectory, fileName);
+                if (destination.exists() && !destination.delete()) {
+                    call.reject("Could not replace the previous update. Remove the partial update and retry.",
+                            "DOWNLOAD_REPLACE_FAILED");
+                    return;
+                }
             }
             DownloadManager.Request request = new DownloadManager.Request(uri)
                     .setTitle("DB World update")
                     .setDescription("Downloading the Android update")
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalFilesDir(getContext(), Environment.DIRECTORY_DOWNLOADS, destination.getName());
+                    .setDestinationInExternalFilesDir(getContext(), Environment.DIRECTORY_DOWNLOADS, fileName);
             request.setAllowedOverMetered(true);
             request.setAllowedOverRoaming(true);
             request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI
