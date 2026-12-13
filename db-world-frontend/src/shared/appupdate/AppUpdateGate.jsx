@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 import { App as CapacitorApp } from '@capacitor/app';
 import SystemUpdateAltRoundedIcon from '@mui/icons-material/SystemUpdateAltRounded';
 import axiosInstance from '@shared/components/ui/utils/AxiosInstants';
@@ -48,6 +49,13 @@ export function isUpdateRequired(installedCode, minSupportedCode) {
     && installedCode < minSupportedCode;
 }
 
+export function shouldOpenBrowserForUpdateFailure(cause) {
+  const code = String(cause?.code ?? '').toUpperCase();
+  const message = String(cause?.message ?? '');
+  return code === 'DOWNLOAD_START_FAILED'
+    || /Could not start update download|Download storage is unavailable|not implemented on android/i.test(message);
+}
+
 /**
  * Self-update gate for the sideloaded Android app. On launch it asks the
  * backend for the latest published build (GET /api/app/version) and, if newer
@@ -71,6 +79,7 @@ export default function AppUpdateGate() {
   const [download, setDownload] = useState(null);
   const [needsPerm, setNeedsPerm] = useState(false);
   const [error, setError] = useState(null);
+  const [browserFallback, setBrowserFallback] = useState(false);
   // Holds a fetched update that targets "admin" audience until auth is ready.
   const [pendingAdminUpdate, setPendingAdminUpdate] = useState(null);
 
@@ -156,7 +165,7 @@ export default function AppUpdateGate() {
 
   const startUpdate = useCallback(async () => {
     if (!info) return;
-    setBusy(true); setError(null); setNeedsPerm(false);
+    setBusy(true); setError(null); setNeedsPerm(false); setBrowserFallback(false);
     try {
       if (download?.status === 'ready') {
         const result = await AppUpdate.installDownloadedApk();
@@ -175,10 +184,18 @@ export default function AppUpdateGate() {
       if (cause?.code === 'INVALID_APK') {
         setDownload(null);
         setError('The downloaded update could not be verified. Please download it again.');
-      } else if (cause?.code === 'DOWNLOAD_START_FAILED') {
-        setError('Android could not start the download. Check your storage space, then retry.');
+      } else if (shouldOpenBrowserForUpdateFailure(cause)) {
+        try {
+          await Browser.open({ url: info.apkUrl.startsWith('http') ? info.apkUrl : `${getApiBaseUrl()}${info.apkUrl}` });
+          setBrowserFallback(true);
+          setError(null);
+        } catch {
+          setError('Android could not start the update and the browser download could not be opened. Copy the APK link from the website.');
+        }
+      } else if (cause?.code === 'DOWNLOAD_REPLACE_FAILED') {
+        setError('A previous update is locked. Clear DB World storage for app downloads, then retry.');
       } else {
-        setError('Could not reach the update server. Reconnect, then try again.');
+        setError(cause?.message || 'Could not start the update. Please try again.');
       }
     } finally {
       setBusy(false);
@@ -194,6 +211,8 @@ export default function AppUpdateGate() {
   const downloading = download?.status === 'downloading' || download?.status === 'paused';
   const note = error
     ? { tone: 'error', text: error }
+    : browserFallback
+      ? { tone: 'warning', text: 'Android could not start the in-app downloader. The APK was opened in your browser. Open Downloads when it finishes, then confirm installation.' }
     : download?.status === 'failed'
       ? { tone: 'error', text: download.message || 'The download failed. Please try again.' }
     : needsPerm

@@ -1,11 +1,31 @@
 import { describe, it, expect } from 'vitest';
-import { adminAudienceDecision, isUpdateRequired } from './AppUpdateGate';
+import { adminAudienceDecision, isUpdateRequired, shouldOpenBrowserForUpdateFailure } from './AppUpdateGate';
 
 describe('isUpdateRequired', () => {
   it('requires an update only below a valid compatibility floor', () => {
     expect(isUpdateRequired(10, 11)).toBe(true);
     expect(isUpdateRequired(11, 11)).toBe(false);
     expect(isUpdateRequired(12, 11)).toBe(false);
+  });
+
+  describe('shouldOpenBrowserForUpdateFailure', () => {
+    it('opens the browser for explicit native start failures', () => {
+      expect(shouldOpenBrowserForUpdateFailure({ code: 'DOWNLOAD_START_FAILED' })).toBe(true);
+    });
+
+    it('opens the browser when the installed app did not expose a structured error code', () => {
+      expect(shouldOpenBrowserForUpdateFailure({
+        message: 'Could not start update download: Download storage is unavailable',
+      })).toBe(true);
+      expect(shouldOpenBrowserForUpdateFailure({
+        message: 'The AppUpdate plugin is not implemented on android',
+      })).toBe(true);
+    });
+
+    it('does not hide package-verification failures behind the browser', () => {
+      expect(shouldOpenBrowserForUpdateFailure({ code: 'INVALID_APK' })).toBe(false);
+      expect(shouldOpenBrowserForUpdateFailure({ message: 'Network request failed' })).toBe(false);
+    });
   });
 
   it('does not block when either version is missing or invalid', () => {
