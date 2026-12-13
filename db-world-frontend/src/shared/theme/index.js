@@ -30,7 +30,7 @@ export const darkTokens = {
   textPrimary:      '#ffffff',   // Home / Games alias
   // Bumped for legibility — 0.55/0.32 read as washed-out grey on AMOLED black.
   textMuted:        'rgba(255,255,255,0.68)',
-  textFaint:        'rgba(255,255,255,0.46)',
+  textFaint:        'rgba(255,255,255,0.62)',
   border:           'rgba(255,255,255,0.08)',
   borderHover:      'rgba(255,255,255,0.16)',
   scrollThumb:      'rgba(255,255,255,0.12)',
@@ -72,7 +72,7 @@ export const lightTokens = {
   text:             '#000000',
   textPrimary:      '#000000',
   textMuted:        'rgba(0,0,0,0.55)',
-  textFaint:        'rgba(0,0,0,0.38)',
+  textFaint:        'rgba(0,0,0,0.60)',
   border:           'rgba(0,0,0,0.09)',
   borderHover:      'rgba(0,0,0,0.18)',
   scrollThumb:      'rgba(0,0,0,0.14)',
@@ -80,7 +80,7 @@ export const lightTokens = {
   errorBg:          'rgba(239,68,68,0.08)',
   success:          '#059669',
   successBg:        'rgba(5,150,105,0.08)',
-  warning:          '#d97706',
+  warning:          '#b45309',
   warningBg:        'rgba(217,119,6,0.08)',
   info:             '#0284c7',
   infoBg:           'rgba(2,132,199,0.08)',

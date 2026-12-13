@@ -18,6 +18,10 @@ import { getAppDeviceSummary, getAppDevices, remindAppUpdate } from '../api/admi
 import DeviceList from './DeviceList';
 import RolloutCard from './RolloutCard';
 import VersionBreakdown from './VersionBreakdown';
+import ApkReleasePolicy from './ApkReleasePolicy';
+import FleetHealth from './FleetHealth';
+import DiagnosticsPanel from './DiagnosticsPanel';
+import ReleaseHistory from './ReleaseHistory';
 
 const REMIND_COPY = {
   BEHIND: {
@@ -49,7 +53,7 @@ function AdoptionLead({ T, S, summary, loading }) {
         <Typography sx={{ fontSize: '0.88rem', color: T.textMuted, maxWidth: '52ch', lineHeight: 1.55 }}>
           {latest
             ? `${onLatest} of ${active} devices active in the last ${summary.activeDays} days run v${latest.versionName}${latest.publishedAt ? `, released ${new Date(latest.publishedAt).toLocaleDateString()}` : ''}.`
-            : 'The latest release could not be read from GitHub, so versions cannot be compared yet.'}
+            : 'The latest release could not be read from the configured APK manifest, so versions cannot be compared yet.'}
         </Typography>
         <Box role="meter" aria-label="Devices on the latest version" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share}
           sx={{ height: 10, borderRadius: 999, bgcolor: S.inset, overflow: 'hidden' }}>
@@ -87,7 +91,7 @@ export default function AppDevicesPage() {
     onError: (e) => notify.error(e?.response?.data?.message || e?.message || 'Could not send the reminder'),
   });
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ['admin', 'app-devices'] });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['admin'] });
   const refreshing = summaryQuery.isFetching || listQuery.isFetching;
   const behind = summary?.behindCount ?? 0;
   const required = summary?.requiredCount ?? 0;
@@ -105,8 +109,8 @@ export default function AppDevicesPage() {
 
   return (
     <AdminPage
-      title="App Devices"
-      subtitle="Android versions in use and how far behind each install is"
+      title="Android Release Center"
+      subtitle="APK releases, live bundles, rollout controls and device health"
       icon={PhoneAndroidRounded}
       actions={actions}
       onRefresh={refresh}
@@ -128,7 +132,17 @@ export default function AppDevicesPage() {
             <StatCard index={3} icon={SettingsBackupRestoreRounded} accent={T.error} label="Bundle rollbacks" value={summary?.rollbackCount} sub="Live updates that failed to start" loading={summaryQuery.isLoading} />
           </StatGrid>
 
-          <VersionBreakdown summary={summary} />
+          <FleetHealth summary={summary} loading={summaryQuery.isLoading} />
+
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', xl: '3fr 2fr' }, gap: { xs: 2, md: 2.5 }, alignItems: 'start' }}>
+            <ApkReleasePolicy latest={summary?.latest} />
+            <VersionBreakdown summary={summary} />
+          </Box>
+
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: { xs: 2, md: 2.5 }, alignItems: 'start' }}>
+            <DiagnosticsPanel />
+            <ReleaseHistory />
+          </Box>
 
           <DeviceList devices={listQuery.data ?? []} loading={listQuery.isLoading} error={listQuery.error ? 'Could not load devices' : null} onRetry={() => listQuery.refetch()} />
         </Box>

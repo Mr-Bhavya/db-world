@@ -12,6 +12,7 @@ const WATERMARK_KEY = 'dbworld-live-update-revision';
 /** Bundle that failed and was rolled back; reported in the device check-in. */
 export const ROLLBACK_KEY = 'dbworld-live-rollback';
 const ROLLBACK_RESTORED_KEY = 'dbworld-live-rollback-restored';
+const WITHDRAWN_BUNDLE_KEY = 'dbworld-live-withdrawn';
 
 function decodeBase64(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
@@ -35,6 +36,34 @@ export async function mayTakeBundle(bundleId, fetchRollout = fetchLiveRollout) {
     return false;
   }
   return isInRollout(rollout, getInstallId(), bundleId);
+}
+
+export async function applyBundleWithdrawal(bundleId) {
+  if (!bundleId || !Capacitor.isPluginAvailable('LiveUpdate')) return false;
+  const [current, next, downloaded] = await Promise.all([
+    LiveUpdate.getCurrentBundle(), LiveUpdate.getNextBundle(), LiveUpdate.getDownloadedBundles(),
+  ]);
+  const active = current.bundleId === bundleId;
+  const staged = next.bundleId === bundleId;
+  const saved = downloaded.bundleIds.includes(bundleId);
+  if (!active && !staged && !saved) {
+    localStorage.setItem(WITHDRAWN_BUNDLE_KEY, bundleId);
+    return false;
+  }
+  localStorage.setItem(WITHDRAWN_BUNDLE_KEY, bundleId);
+  if (active) {
+    await LiveUpdate.reset();
+    await LiveUpdate.reload();
+    return true;
+  }
+  if (staged) await LiveUpdate.setNextBundle({ bundleId: null });
+  if (saved) await LiveUpdate.deleteBundle({ bundleId });
+  return true;
+}
+
+export function isWithdrawnBundle(bundleId) {
+  try { return Boolean(bundleId) && localStorage.getItem(WITHDRAWN_BUNDLE_KEY) === bundleId; }
+  catch { return false; }
 }
 
 async function fetchLiveRollout() {
@@ -82,7 +111,11 @@ export async function verifyLiveManifest(envelope, publicKey, nativeFingerprint)
   return manifest;
 }
 
-async function checkForLiveUpdate() {
+export async function checkForLiveUpdate() {
+  const rollout = await fetchLiveRollout();
+  if (rollout?.withdrawnBundleId
+      && await applyBundleWithdrawal(rollout.withdrawnBundleId)) return;
+
   const [{ publicKey, nativeFingerprint }, response] = await Promise.all([
     AppUpdate.getLiveUpdateKey(),
     CapacitorHttp.get({
@@ -104,11 +137,13 @@ async function checkForLiveUpdate() {
     LiveUpdate.getCurrentBundle(), LiveUpdate.getNextBundle(),
     LiveUpdate.getBlockedBundles(), LiveUpdate.getDownloadedBundles(),
   ]);
+  if (rollout?.withdrawnBundleId === manifest.bundleId) return;
+  if (isWithdrawnBundle(manifest.bundleId)) return;
   if (blocked.bundleIds.includes(manifest.bundleId)) {
     throw new Error('The live update was previously rolled back');
   }
   if (current.bundleId !== manifest.bundleId && next.bundleId !== manifest.bundleId) {
-    if (!(await mayTakeBundle(manifest.bundleId))) return;
+    if (!(await mayTakeBundle(manifest.bundleId, async () => rollout))) return;
     if (!downloaded.bundleIds.includes(manifest.bundleId)) {
       await LiveUpdate.downloadBundle({
         url: manifest.url, bundleId: manifest.bundleId, signature: manifest.signature, artifactType: 'zip',

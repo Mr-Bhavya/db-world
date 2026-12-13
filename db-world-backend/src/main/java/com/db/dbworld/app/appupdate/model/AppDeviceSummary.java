@@ -30,7 +30,8 @@ public record AppDeviceSummary(
 ) {
 
     public record LatestRelease(String versionName, long versionCode, long minSupportedCode,
-                                String releaseAudience, Instant publishedAt) {}
+                                String releaseAudience, boolean mandatory, long sizeBytes,
+                                String sha256, String changelog, String apkUrl, Instant publishedAt) {}
 
     public record VersionCount(String versionName, int devices, Integer releasesBehind) {}
 

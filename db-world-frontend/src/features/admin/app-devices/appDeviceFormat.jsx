@@ -33,6 +33,31 @@ export const shortBundle = (id) => (id ? id.slice(0, 8) : 'Built in');
 
 export const userLabel = (row) => row.userName || row.email || (row.userId ? `User ${row.userId}` : 'Signed out');
 
+export const fullDateTime = (iso) => {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? new Date(at).toLocaleString() : 'Not recorded';
+};
+
+export const formatBytes = (bytes) => {
+  if (bytes == null || bytes === '' || !Number.isFinite(Number(bytes)) || Number(bytes) < 0) return 'Not reported';
+  const value = Number(bytes);
+  if (value < 1024) return `${value} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let scaled = value / 1024;
+  let unit = 0;
+  while (scaled >= 1024 && unit < units.length - 1) {
+    scaled /= 1024;
+    unit += 1;
+  }
+  return `${scaled >= 10 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[unit]}`;
+};
+
+export const unavailableMessage = (error, label) => {
+  const status = error?.response?.status;
+  if (status === 404 || status === 405) return `${label} is not available on this server yet.`;
+  return error?.response?.data?.message || error?.message || `${label} could not be loaded.`;
+};
+
 export const deviceLabel = (row) => {
   const name = [row.manufacturer, row.deviceModel].filter(Boolean).join(' ');
   const os = row.osVersion ? `Android ${row.osVersion}` : null;

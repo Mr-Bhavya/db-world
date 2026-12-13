@@ -71,7 +71,7 @@ export const ADMIN_MODULES = [
   // Standalone apps managed from admin
   { id: 'document-wallet', path: 'document-wallet',  label: 'Document Wallet',     icon: WalletRounded,         group: 'Apps',     element: lazy(() => import('./wallet')) },
   { id: 'download-management', path: 'downloads', label: 'Download Management', icon: CloudDownloadRounded, group: 'Apps', element: lazy(() => import('@features/downloader/DownloadManagement.jsx')) },
-  { id: 'app-devices',     path: 'app-devices',      label: 'App Devices',         icon: PhoneAndroidRounded,   group: 'Apps',     element: lazy(() => import('./app-devices')) },
+  { id: 'app-devices',     path: 'app-devices',      label: 'Android Release Center', icon: PhoneAndroidRounded, group: 'Apps',     element: lazy(() => import('./app-devices')) },
   { id: 'ipo-admin',       path: 'ipo',              label: 'IPO Tracker',         icon: CandlestickChartRounded, group: 'Apps',   element: lazy(() => import('./ipo')) },
 ];
 

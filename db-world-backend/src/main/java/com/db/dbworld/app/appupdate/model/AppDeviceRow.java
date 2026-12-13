@@ -1,6 +1,7 @@
 package com.db.dbworld.app.appupdate.model;
 
 import java.time.Instant;
+import java.util.List;
 
 /** One install as shown on the admin App Devices page. */
 public record AppDeviceRow(
@@ -22,6 +23,22 @@ public record AppDeviceRow(
         String manufacturer,
         String pushPermission,
         boolean pushReachable,
+        String frontendSource,
+        String nextBundleId,
+        List<String> downloadedBundleIds,
+        List<String> blockedBundleIds,
+        String webViewVersion,
+        String webViewPackage,
+        String installPermission,
+        Boolean notificationsEnabled,
+        String notificationActive,
+        String notificationCompleted,
+        String notificationFailed,
+        Boolean batterySaver,
+        Boolean backgroundRestricted,
+        Long freeStorageBytes,
+        String lastUpdateError,
+        Instant lastUpdateErrorAt,
         Instant firstSeenAt,
         Instant lastSeenAt
 ) {

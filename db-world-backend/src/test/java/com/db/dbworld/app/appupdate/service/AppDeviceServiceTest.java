@@ -143,7 +143,9 @@ class AppDeviceServiceTest {
 
     private static AppDeviceCheckIn checkIn(String installId, String key) {
         return new AppDeviceCheckIn(installId, "3.2", 1000L, null, null, "15", 35,
-                "Phone", "Maker", "granted", null, key);
+                "Phone", "Maker", "granted", null, key,
+                null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null);
     }
 
     @Test

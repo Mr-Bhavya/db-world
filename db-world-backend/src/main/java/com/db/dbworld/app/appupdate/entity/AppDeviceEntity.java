@@ -13,7 +13,7 @@ import java.time.Instant;
 @Getter
 @Setter
 @Entity
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 @Table(name = "app_device", schema = "db_world",
@@ -77,6 +77,39 @@ public class AppDeviceEntity {
     /** Live bundle the device most recently rolled back from, if any. */
     @Column(name = "rollback_bundle_id", length = 80)
     private String rollbackBundleId;
+
+    @Column(name = "frontend_source", length = 12)
+    private String frontendSource;
+    @Column(name = "next_bundle_id", length = 80)
+    private String nextBundleId;
+    @Column(name = "downloaded_bundle_ids", columnDefinition = "TEXT")
+    private String downloadedBundleIds;
+    @Column(name = "blocked_bundle_ids", columnDefinition = "TEXT")
+    private String blockedBundleIds;
+    @Column(name = "webview_version", length = 80)
+    private String webViewVersion;
+    @Column(name = "webview_package", length = 120)
+    private String webViewPackage;
+    @Column(name = "install_permission", length = 20)
+    private String installPermission;
+    @Column(name = "notifications_enabled")
+    private Boolean notificationsEnabled;
+    @Column(name = "notification_active", length = 16)
+    private String notificationActive;
+    @Column(name = "notification_completed", length = 16)
+    private String notificationCompleted;
+    @Column(name = "notification_failed", length = 16)
+    private String notificationFailed;
+    @Column(name = "battery_saver")
+    private Boolean batterySaver;
+    @Column(name = "background_restricted")
+    private Boolean backgroundRestricted;
+    @Column(name = "free_storage_bytes")
+    private Long freeStorageBytes;
+    @Column(name = "last_update_error", length = 400)
+    private String lastUpdateError;
+    @Column(name = "last_update_error_at")
+    private Instant lastUpdateErrorAt;
 
     @Column(name = "first_seen_at", nullable = false)
     private Instant firstSeenAt;

@@ -130,7 +130,8 @@ const AdminLayoutInner = () => {
           <IconButton
             size="small"
             onClick={() => setOpen(p => !p)}
-            sx={{ color: T.textMuted, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}
+            aria-label={open ? 'Collapse admin navigation' : 'Expand admin navigation'}
+            sx={{ color: T.textMuted, width: 44, height: 44, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}
           >
             {open ? <ChevronLeft /> : <MenuIcon />}
           </IconButton>
@@ -166,7 +167,7 @@ const AdminLayoutInner = () => {
             )}
 
             <Collapse in={!collapsed[section.group]} timeout="auto">
-              <List dense disablePadding sx={{ px: showFull ? 1 : 0.5 }}>
+              <List component="div" dense disablePadding sx={{ px: showFull ? 1 : 0.5 }}>
                 {section.items.map((item) => {
                   if (item.external) {
                     return <ToolNavItem key={item.id} item={item} showFull={showFull} indicator={toolStatus[item.id]} />;
@@ -183,7 +184,7 @@ const AdminLayoutInner = () => {
                       selected={active}
                       onClick={() => handleNav(item.path)}
                       sx={{
-                        borderRadius: 1.5, mb: 0.3, py: 0.9, px: 1.5,
+                        borderRadius: 1.5, mb: 0.3, py: 0.9, px: 1.5, minHeight: 44,
                         color: active ? T.teal : T.textMuted,
                         bgcolor: active ? T.tealBg : 'transparent',
                         '&:hover': { bgcolor: active ? T.tealBgHover : T.hoverBg, color: active ? T.teal : T.text },
@@ -236,7 +237,7 @@ const AdminLayoutInner = () => {
                         onClick={() => handleNav(item.path)}
                         sx={{
                           position: 'relative',
-                          borderRadius: 1.5, mb: 0.3, py: 0.9, px: 0, justifyContent: 'center',
+                          borderRadius: 1.5, mb: 0.3, py: 0.9, px: 0, minHeight: 44, justifyContent: 'center',
                           color: active ? T.teal : T.textMuted,
                           bgcolor: active ? T.tealBg : 'transparent',
                           '&:hover': { bgcolor: T.hoverBg, color: T.teal },
@@ -286,7 +287,8 @@ const AdminLayoutInner = () => {
         {showFull && (
           <Tooltip title="Sign out">
             <IconButton size="small" onClick={logout}
-              sx={{ color: T.textFaint, '&:hover': { color: '#ef4444' } }}>
+              aria-label="Sign out"
+              sx={{ color: T.textFaint, width: 44, height: 44, '&:hover': { color: '#ef4444' } }}>
               <Logout sx={{ fontSize: 16 }} />
             </IconButton>
           </Tooltip>
@@ -342,8 +344,8 @@ const AdminLayoutInner = () => {
           boxShadow: '0 1px 0 rgba(255,255,255,0.04)',
         }}>
           {isMobile && (
-            <IconButton size="small" onClick={() => setMobileOpen(true)}
-              sx={{ color: T.textMuted }}>
+            <IconButton size="small" onClick={() => setMobileOpen(true)} aria-label="Open admin navigation"
+              sx={{ color: T.textMuted, width: 44, height: 44 }}>
               <MenuIcon />
             </IconButton>
           )}
@@ -352,7 +354,7 @@ const AdminLayoutInner = () => {
             <IconButton
               size="small"
               onClick={() => navigate(Constants.DB_WORLD_HOME_ROUTE)}
-              sx={{ color: T.textMuted, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}
+              sx={{ color: T.textMuted, width: 44, height: 44, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}
             >
               <Home sx={{ fontSize: 18 }} />
             </IconButton>
@@ -390,14 +392,14 @@ const AdminLayoutInner = () => {
           {header?.onRefresh && (
             <Tooltip title="Refresh">
               <IconButton size="small" onClick={header.onRefresh} disabled={header.refreshing} aria-label="Refresh"
-                sx={{ color: T.textMuted, flexShrink: 0, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}>
+                sx={{ color: T.textMuted, flexShrink: 0, width: 44, height: 44, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}>
                 <RefreshRounded sx={{ fontSize: 18, animation: header.refreshing ? 'adminTopSpin 1s linear infinite' : 'none', '@keyframes adminTopSpin': { to: { transform: 'rotate(360deg)' } } }} />
               </IconButton>
             </Tooltip>
           )}
           <Tooltip title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
             <IconButton size="small" onClick={toggleMode}
-              sx={{ color: T.textMuted, flexShrink: 0, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}>
+              sx={{ color: T.textMuted, flexShrink: 0, width: 44, height: 44, '&:hover': { color: T.teal, bgcolor: T.tealBg } }}>
               {mode === 'dark' ? <LightModeIcon sx={{ fontSize: 18 }} /> : <DarkModeIcon sx={{ fontSize: 18 }} />}
             </IconButton>
           </Tooltip>

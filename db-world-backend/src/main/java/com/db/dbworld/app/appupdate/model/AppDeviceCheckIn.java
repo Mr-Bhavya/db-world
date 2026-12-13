@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 
 /**
  * What an Android install reports about itself on startup, resume and sign-in.
@@ -27,5 +28,24 @@ public record AppDeviceCheckIn(
         @Size(max = 100) String manufacturer,
         @Pattern(regexp = "granted|denied|prompt") String pushPermission,
         @Size(max = 80) String rollbackBundleId,
-        @Pattern(regexp = "[a-f0-9]{64}") String deviceKey
-) {}
+        @Pattern(regexp = "[a-f0-9]{64}") String deviceKey,
+        @Pattern(regexp = "apk|live") String frontendSource,
+        @Size(max = 80) String nextBundleId,
+        @Size(max = 100) List<@Size(max = 80) String> downloadedBundleIds,
+        @Size(max = 100) List<@Size(max = 80) String> blockedBundleIds,
+        @Size(max = 80) String webViewVersion,
+        @Size(max = 120) String webViewPackage,
+        @Pattern(regexp = "granted|denied") String installPermission,
+        Boolean notificationsEnabled,
+        NotificationChannels notificationChannels,
+        Boolean batterySaver,
+        Boolean backgroundRestricted,
+        @PositiveOrZero Long freeStorageBytes,
+        @Size(max = 400) String lastUpdateError,
+        @PositiveOrZero Long lastUpdateErrorAt
+) {
+    public record NotificationChannels(
+            @Pattern(regexp = "enabled|disabled|missing") String active,
+            @Pattern(regexp = "enabled|disabled|missing") String completed,
+            @Pattern(regexp = "enabled|disabled|missing") String failed) {}
+}

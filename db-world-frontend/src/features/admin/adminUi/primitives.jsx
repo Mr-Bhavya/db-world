@@ -115,9 +115,9 @@ export const SectionCard = ({ title, icon: Icon, action, actionLabel = 'View all
 export const AdminActionButton = ({ icon: Icon, children, variant = 'primary', onClick, disabled, loading, ...rest }) => {
   const T = useT();
   const S = adminSurface(T);
-  const base = { fontWeight: 700, borderRadius: 2, textTransform: 'none', whiteSpace: 'nowrap', minHeight: 36, boxShadow: 'none' };
+  const base = { fontWeight: 700, borderRadius: 2, textTransform: 'none', whiteSpace: 'nowrap', minHeight: 44, boxShadow: 'none' };
   const styles = {
-    primary:   { ...base, bgcolor: T.teal, color: '#fff', '&:hover': { bgcolor: '#0f766e', boxShadow: 'none' } },
+    primary:   { ...base, bgcolor: T.actionPrimary, color: T.actionOnPrimary, '&:hover': { bgcolor: T.actionPrimaryHover, boxShadow: 'none' } },
     secondary: { ...base, border: `1px solid ${S.border}`, color: T.textMuted, '&:hover': { borderColor: T.teal, color: T.teal, bgcolor: T.tealBg } },
     danger:    { ...base, border: `1px solid ${S.border}`, color: T.textMuted, '&:hover': { borderColor: T.error, color: T.error, bgcolor: T.errorBg } },
   };

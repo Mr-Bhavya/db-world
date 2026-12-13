@@ -21,8 +21,6 @@ import { useAnimatedRgbVar } from '../../components/HeroBanner/heroUtils';
 import Constants from '@shared/constants';
 import usePageMeta from '@shared/hooks/usePageMeta';
 import { useT } from '@shared/theme';
-import { useLocation } from 'react-router-dom';
-import { cinemaBarColor, setSystemBarSurface } from '@platform/android/systemBarAppearance';
 
 const PAGE_MAP = {
   home: 'home',
@@ -33,7 +31,6 @@ const PAGE_MAP = {
 
 const CinemaPage = ({ pageType = 'home' }) => {
   const T = useT();
-  const { pathname } = useLocation();
   const apiPage = PAGE_MAP[pageType] ?? 'home';
   // PageType enum the backend expects ('HOME' | 'MOVIES' | 'SERIES'). Sent with
   // each rail-records fetch so a multi-page rail scopes its content to this page.
@@ -279,9 +276,6 @@ const CinemaPage = ({ pageType = 'home' }) => {
   // stays for the real case it serves: switching to Movies / a genre page,
   // where the wash genuinely has to disappear.
   const showWash = billboardVariant === 'spotlight';
-  const barColor = showWash ? cinemaBarColor(heroColor, T.cinemaBg) : T.cinemaBg;
-  useEffect(() => setSystemBarSurface(pathname, barColor), [pathname, barColor]);
-
   // Device-specific overlay sizing.
   // `solidEnd` is tuned to land just past the hero's bottom edge so the colour
   // wash starts fading exactly where the hero dissolves — the hero and the rails

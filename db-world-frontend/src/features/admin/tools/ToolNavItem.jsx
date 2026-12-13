@@ -33,7 +33,7 @@ export function ToolStatusDot({ indicator, size = 7, sx }) {
 export default function ToolNavItem({ item, showFull, indicator }) {
   const T = useT();
   const Icon = item.icon;
-  const hint = [item.title, indicator?.text, 'opens in a new tab'].filter(Boolean).join(' · ');
+  const hint = [item.label, item.title, indicator?.text, 'opens in a new tab'].filter(Boolean).join(' · ');
   const linkProps = { component: 'a', href: item.href, target: '_blank', rel: 'noopener noreferrer' };
 
   if (!showFull) {
@@ -42,7 +42,7 @@ export default function ToolNavItem({ item, showFull, indicator }) {
         <ListItemButton
           {...linkProps}
           sx={{
-            position: 'relative', borderRadius: 1.5, mb: 0.3, py: 0.9, px: 0, justifyContent: 'center',
+            position: 'relative', borderRadius: 1.5, mb: 0.3, py: 0.9, px: 0, minHeight: 44, justifyContent: 'center',
             color: T.textMuted, '&:hover': { bgcolor: T.hoverBg, color: T.teal },
           }}
         >
@@ -58,7 +58,7 @@ export default function ToolNavItem({ item, showFull, indicator }) {
       <ListItemButton
         {...linkProps}
         sx={{
-          borderRadius: 1.5, mb: 0.3, py: 0.9, px: 1.5, color: T.textMuted,
+          borderRadius: 1.5, mb: 0.3, py: 0.9, px: 1.5, minHeight: 44, color: T.textMuted,
           borderLeft: '3px solid transparent', transition: 'all 0.15s',
           '&:hover': { bgcolor: T.hoverBg, color: T.text },
           '&:hover .tool-open': { opacity: 1 },

@@ -104,6 +104,16 @@ DB-backed Admin Settings key **APK release manifest URL** and serves that releas
 manifest directly. `versionCode` is the monotonic comparison key; `versionName` is display only.
 Replacing the root `version.json` is therefore what marks the latest release.
 
+**Runtime release operations.** The Android Release Center in the admin panel controls the
+delivery policy for an already-published `versionCode`; it does not rewrite or republish the APK.
+An admin can restrict that release to admin devices, promote the same APK to everyone, override
+the minimum supported version code, or restore the immutable manifest defaults. Pause and
+withdrawal are separate for live bundles: pause blocks new acquisition while keeping installed
+copies, while withdrawal tells every matching install to reset the active, staged and downloaded
+bundle back to the APK frontend on its next application check. Device check-ins report the current
+frontend source, staged bundle state and safe install diagnostics, and all admin release mutations
+are retained in append-only history.
+
 The bundle-signing jobs never check out repository code and never publish the private key. Anyone who
 holds the Android keystore can publish executable app code, so protect the `production` environment
 and its secrets.

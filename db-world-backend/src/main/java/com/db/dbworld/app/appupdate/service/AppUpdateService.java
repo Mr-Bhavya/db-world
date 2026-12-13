@@ -37,6 +37,7 @@ public class AppUpdateService {
     private static final String DEFAULT_MANIFEST_URL = "https://cdn.db-world.in/version.json";
 
     private final SettingsService settings;
+    private final AppReleasePolicyService releasePolicy;
     private volatile String activeManifestUrl;
 
     private final HttpClient http = HttpClient.newBuilder()
@@ -87,8 +88,9 @@ public class AppUpdateService {
         return t;
     });
 
-    public AppUpdateService(SettingsService settings) {
+    public AppUpdateService(SettingsService settings, AppReleasePolicyService releasePolicy) {
         this.settings = settings;
+        this.releasePolicy = releasePolicy;
     }
 
     /** Warm the cache at startup (in the background) so the first real request is instant. */
@@ -100,7 +102,7 @@ public class AppUpdateService {
     /** @return latest build metadata (with a relative apkUrl), or {@code null}. */
     public AppVersionInfo getLatest() {
         Snapshot s = snapshot();
-        return s == null ? null : s.info();
+        return s == null ? null : releasePolicy.effective(s.info());
     }
 
     /** @return the APK URL the {@code /api/app/download} redirect points at, or {@code null}. */
@@ -118,7 +120,7 @@ public class AppUpdateService {
     public Lookup lookup() {
         Snapshot s = snapshot();
         if (s != null) {
-            return new Lookup(s.info(), s.apkUrl(), Availability.AVAILABLE);
+            return new Lookup(releasePolicy.effective(s.info()), s.apkUrl(), Availability.AVAILABLE);
         }
         return new Lookup(null, null, confirmedEmpty ? Availability.EMPTY : Availability.WARMING);
     }

@@ -381,5 +381,37 @@ const unwrapOrThrow = (r) => {
 export const remindAppUpdate = (scope) =>
   axiosInstance.post('/api/admin/app-devices/remind', { scope }).then(unwrapOrThrow);
 
-export const updateLiveRollout = ({ percent, paused }) =>
-  axiosInstance.put('/api/admin/app-devices/rollout', { percent, paused }).then(unwrapOrThrow);
+export const updateLiveRollout = ({ percent, paused, reason }) =>
+  axiosInstance.put('/api/admin/app-devices/rollout', { percent, paused, reason }).then(unwrapOrThrow);
+
+export const getAppReleasePolicy = () =>
+  axiosInstance.get('/api/admin/app-releases/policies').then(unwrapOrThrow);
+
+export const updateAppReleasePolicy = (versionCode, body) =>
+  axiosInstance.put(`/api/admin/app-releases/policies/${versionCode}`, body).then(unwrapOrThrow);
+
+export const promoteAppRelease = (versionCode, body = undefined) =>
+  axiosInstance.post(`/api/admin/app-releases/policies/${versionCode}/promote`, body).then(unwrapOrThrow);
+
+export const restrictAppRelease = (versionCode, body = undefined) =>
+  axiosInstance.post(`/api/admin/app-releases/policies/${versionCode}/restrict`, body).then(unwrapOrThrow);
+
+export const restoreAppReleasePolicy = (versionCode, body = undefined) =>
+  axiosInstance.post(`/api/admin/app-releases/policies/${versionCode}/restore`, body).then(unwrapOrThrow);
+
+export const withdrawLiveBundle = (body = undefined) =>
+  axiosInstance.post('/api/admin/app-devices/live-bundle/withdraw', body).then(unwrapOrThrow);
+
+export const getAppBundleWithdrawal = () =>
+  axiosInstance.get('/api/admin/app-devices/live-bundle/withdrawal').then(unwrapOrThrow);
+
+export const getAppReleaseHistory = (cursor) =>
+  axiosInstance.get('/api/admin/app-devices/history', {
+    params: cursor ? { cursor } : undefined,
+  }).then(unwrapOrThrow);
+
+export const getAppDeviceDetail = (installId) =>
+  axiosInstance.get(`/api/admin/app-devices/${encodeURIComponent(installId)}`).then(unwrapOrThrow);
+
+export const getAppDeviceDiagnostics = () =>
+  axiosInstance.get('/api/admin/app-devices/diagnostics').then(unwrapOrThrow);

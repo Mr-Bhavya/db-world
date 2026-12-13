@@ -1,7 +1,34 @@
 import { webcrypto } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ROLLBACK_KEY, mayTakeBundle, recordRollback, verifyLiveManifest } from './liveUpdate';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ROLLBACK_KEY, applyBundleWithdrawal, isWithdrawnBundle, mayTakeBundle,
+  recordRollback, verifyLiveManifest,
+} from './liveUpdate';
+
+const liveUpdate = vi.hoisted(() => ({
+  getCurrentBundle: vi.fn(),
+  getNextBundle: vi.fn(),
+  getDownloadedBundles: vi.fn(),
+  setNextBundle: vi.fn(),
+  deleteBundle: vi.fn(),
+  reset: vi.fn(),
+  reload: vi.fn(),
+}));
+
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    Capacitor: {
+      ...actual.Capacitor,
+      isPluginAvailable: vi.fn((plugin) => plugin === 'LiveUpdate'),
+    },
+    registerPlugin: vi.fn(() => ({})),
+  };
+});
+
+vi.mock('@capawesome/capacitor-live-update', () => ({ LiveUpdate: liveUpdate }));
 
 class MemoryStorage {
   constructor() { this.map = new Map(); }
@@ -58,13 +85,36 @@ describe('live update manifest verification', () => {
 });
 
 describe('staged live rollout', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
 
   it('holds the bundle back when the rollout is paused, at 0%, or cannot be read', async () => {
     expect(await mayTakeBundle('a'.repeat(64), async () => ({ percent: 100, paused: true }))).toBe(false);
     expect(await mayTakeBundle('a'.repeat(64), async () => ({ percent: 0, paused: false }))).toBe(false);
     expect(await mayTakeBundle('a'.repeat(64), async () => { throw new Error('offline'); })).toBe(false);
     expect(await mayTakeBundle('a'.repeat(64), async () => ({ percent: 100, paused: false }))).toBe(true);
+  });
+
+  it('records a withdrawn bundle so it cannot be downloaded again', () => {
+    const withdrawn = 'f'.repeat(64);
+    expect(isWithdrawnBundle(withdrawn)).toBe(false);
+    localStorage.setItem('dbworld-live-withdrawn', withdrawn);
+    expect(isWithdrawnBundle(withdrawn)).toBe(true);
+    expect(isWithdrawnBundle('e'.repeat(64))).toBe(false);
+  });
+
+  it('resets an active withdrawn bundle before another manifest check can run', async () => {
+    const withdrawn = 'f'.repeat(64);
+    liveUpdate.getCurrentBundle.mockResolvedValue({ bundleId: withdrawn });
+    liveUpdate.getNextBundle.mockResolvedValue({ bundleId: null });
+    liveUpdate.getDownloadedBundles.mockResolvedValue({ bundleIds: [withdrawn] });
+
+    await expect(applyBundleWithdrawal(withdrawn)).resolves.toBe(true);
+    expect(liveUpdate.reset).toHaveBeenCalledOnce();
+    expect(liveUpdate.reload).toHaveBeenCalledOnce();
+    expect(isWithdrawnBundle(withdrawn)).toBe(true);
   });
 
   it('keeps a rollback on record until a different bundle starts cleanly', () => {

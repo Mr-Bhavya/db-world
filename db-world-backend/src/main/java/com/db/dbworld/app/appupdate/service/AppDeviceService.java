@@ -1,15 +1,20 @@
 package com.db.dbworld.app.appupdate.service;
 
 import com.db.dbworld.app.appupdate.entity.AppDeviceEntity;
+import com.db.dbworld.app.appupdate.entity.AppDeviceEventEntity;
 import com.db.dbworld.app.appupdate.model.AppDeviceCheckIn;
 import com.db.dbworld.app.appupdate.model.AppDeviceRow;
 import com.db.dbworld.app.appupdate.model.AppDeviceRow.UpdateStatus;
+import com.db.dbworld.app.appupdate.model.AppDeviceDetail;
+import com.db.dbworld.app.appupdate.model.AppDeviceEvent;
+import com.db.dbworld.app.appupdate.model.AppDeviceDiagnostics;
 import com.db.dbworld.app.appupdate.model.AppDeviceSummary;
 import com.db.dbworld.app.appupdate.model.AppDeviceSummary.BundleCount;
 import com.db.dbworld.app.appupdate.model.AppDeviceSummary.LatestRelease;
 import com.db.dbworld.app.appupdate.model.AppDeviceSummary.VersionCount;
 import com.db.dbworld.app.appupdate.model.AppVersionInfo;
 import com.db.dbworld.app.appupdate.repository.AppDeviceRepository;
+import com.db.dbworld.app.appupdate.repository.AppDeviceEventRepository;
 import com.db.dbworld.app.appupdate.service.AppReleaseHistoryService.Lag;
 import com.db.dbworld.app.appupdate.service.AppReleaseHistoryService.Release;
 import com.db.dbworld.app.appupdate.service.LiveRolloutService.PublishedBundle;
@@ -64,6 +69,7 @@ public class AppDeviceService {
     private final AppReleaseHistoryService releaseHistory;
     private final LiveRolloutService liveRollout;
     private final PushService pushService;
+    private final AppDeviceEventRepository eventRepo;
     private final Clock clock;
     private final Map<RemindScope, Instant> lastReminder = new EnumMap<>(RemindScope.class);
 
@@ -71,15 +77,23 @@ public class AppDeviceService {
     public AppDeviceService(AppDeviceRepository deviceRepo, PushDeviceTokenRepository tokenRepo,
                             UserRepository userRepo, AppUpdateService appUpdateService,
                             AppReleaseHistoryService releaseHistory, LiveRolloutService liveRollout,
-                            PushService pushService) {
+                            PushService pushService, AppDeviceEventRepository eventRepo) {
         this(deviceRepo, tokenRepo, userRepo, appUpdateService, releaseHistory, liveRollout, pushService,
-                Clock.systemUTC());
+                eventRepo, Clock.systemUTC());
     }
 
     AppDeviceService(AppDeviceRepository deviceRepo, PushDeviceTokenRepository tokenRepo,
                      UserRepository userRepo, AppUpdateService appUpdateService,
                      AppReleaseHistoryService releaseHistory, LiveRolloutService liveRollout,
                      PushService pushService, Clock clock) {
+        this(deviceRepo, tokenRepo, userRepo, appUpdateService, releaseHistory, liveRollout, pushService,
+                null, clock);
+    }
+
+    AppDeviceService(AppDeviceRepository deviceRepo, PushDeviceTokenRepository tokenRepo,
+                     UserRepository userRepo, AppUpdateService appUpdateService,
+                     AppReleaseHistoryService releaseHistory, LiveRolloutService liveRollout,
+                     PushService pushService, AppDeviceEventRepository eventRepo, Clock clock) {
         this.deviceRepo = deviceRepo;
         this.tokenRepo = tokenRepo;
         this.userRepo = userRepo;
@@ -87,6 +101,7 @@ public class AppDeviceService {
         this.releaseHistory = releaseHistory;
         this.liveRollout = liveRollout;
         this.pushService = pushService;
+        this.eventRepo = eventRepo;
         this.clock = clock;
     }
 
@@ -101,10 +116,14 @@ public class AppDeviceService {
         Instant now = clock.instant();
         String installId = in.installId().trim();
         String deviceKey = blankToNull(in.deviceKey());
+        AppDeviceEntity before = null;
         Optional<AppDeviceEntity> installation = deviceRepo.findByInstallId(installId);
         AppDeviceEntity device = (deviceKey == null ? Optional.<AppDeviceEntity>empty()
                 : deviceRepo.findByDeviceKey(deviceKey)).or(() -> installation).orElseGet(() ->
                 AppDeviceEntity.builder().installId(installId).firstSeenAt(now).build());
+        if (device.getId() != null) {
+            before = device.toBuilder().build();
+        }
         installation.filter(row -> !Objects.equals(row.getId(), device.getId())).ifPresent(duplicate -> {
             if (duplicate.getDeviceKey() != null && !duplicate.getDeviceKey().equals(deviceKey)) {
                 throw new IllegalArgumentException("The installation has a conflicting device identity");
@@ -131,8 +150,60 @@ public class AppDeviceService {
         if (in.rollbackBundleId() != null && !in.rollbackBundleId().isBlank()) {
             device.setRollbackBundleId(in.rollbackBundleId().trim());
         }
+        device.setFrontendSource(blankToNull(in.frontendSource()));
+        device.setNextBundleId(blankToNull(in.nextBundleId()));
+        device.setDownloadedBundleIds(joinIds(in.downloadedBundleIds()));
+        device.setBlockedBundleIds(joinIds(in.blockedBundleIds()));
+        device.setWebViewVersion(blankToNull(in.webViewVersion()));
+        device.setWebViewPackage(blankToNull(in.webViewPackage()));
+        device.setInstallPermission(blankToNull(in.installPermission()));
+        device.setNotificationsEnabled(in.notificationsEnabled());
+        if (in.notificationChannels() != null) {
+            device.setNotificationActive(blankToNull(in.notificationChannels().active()));
+            device.setNotificationCompleted(blankToNull(in.notificationChannels().completed()));
+            device.setNotificationFailed(blankToNull(in.notificationChannels().failed()));
+        }
+        device.setBatterySaver(in.batterySaver());
+        device.setBackgroundRestricted(in.backgroundRestricted());
+        device.setFreeStorageBytes(in.freeStorageBytes());
+        device.setLastUpdateError(blankToNull(in.lastUpdateError()));
+        device.setLastUpdateErrorAt(in.lastUpdateErrorAt() == null ? null
+                : Instant.ofEpochMilli(in.lastUpdateErrorAt()));
         device.setLastSeenAt(now);
         deviceRepo.saveAndFlush(device);
+        recordEvent(before, device, now);
+    }
+
+    @Transactional(readOnly = true)
+    public AppDeviceDetail detail(String installId) {
+        AppDeviceRow row = rows(List.of(deviceRepo.findByInstallId(installId)
+                .orElseThrow(() -> new NoSuchElementException("Device not found")))).get(0);
+        return new AppDeviceDetail(row, eventRepo == null ? List.of() : eventRepo
+                .findByInstallIdOrderByOccurredAtDesc(installId, PageRequest.of(0, 100)).stream()
+                .map(event -> new AppDeviceEvent(event.getId(), event.getInstallId(), event.getEventType(),
+                        event.getVersionName(), event.getVersionCode(), event.getBundleId(),
+                        event.getNextBundleId(), event.getRollbackBundleId(), event.getPushPermission(),
+                        event.getDetail(), event.getOccurredAt()))
+                .toList());
+    }
+
+    @Transactional(readOnly = true)
+    public AppDeviceDiagnostics diagnostics() {
+        Instant since = clock.instant().minus(Duration.ofDays(LISTED_DAYS));
+        List<AppDeviceEntity> devices = deviceRepo.findByLastSeenAtAfterOrderByLastSeenAtDesc(
+                since, PageRequest.of(0, MAX_DEVICES));
+        Instant activeSince = clock.instant().minus(Duration.ofDays(ACTIVE_DAYS));
+        long active = devices.stream().filter(d -> d.getLastSeenAt().isAfter(activeSince)).count();
+        return new AppDeviceDiagnostics(
+                "AVAILABLE", clock.instant(), active, devices.size() - active,
+                devices.stream().filter(d -> d.getWebViewVersion() == null).count(),
+                devices.stream().filter(d -> Boolean.TRUE.equals(d.getBackgroundRestricted())).count(),
+                devices.stream().filter(d -> Boolean.TRUE.equals(d.getBatterySaver())).count(),
+                devices.stream().filter(d -> "denied".equals(d.getInstallPermission())).count(),
+                devices.stream().filter(d -> Boolean.FALSE.equals(d.getNotificationsEnabled())).count(),
+                devices.stream().filter(d -> d.getLastUpdateError() != null).count(),
+                devices.stream().filter(d -> d.getRollbackBundleId() != null).count(),
+                null);
     }
 
     @Transactional(readOnly = true)
@@ -169,6 +240,7 @@ public class AppDeviceService {
 
         LatestRelease latestRelease = latest == null ? null : new LatestRelease(latest.versionName(),
                 latest.versionCode(), latest.minSupportedCode(), latest.releaseAudience(),
+                latest.mandatory(), latest.sizeBytes(), latest.sha256(), latest.changelog(), latest.apkUrl(),
                 releases.isEmpty() ? null : releases.get(0).publishedAt());
 
         return new AppDeviceSummary(
@@ -295,6 +367,22 @@ public class AppDeviceService {
                     d.getManufacturer(),
                     d.getPushPermission(),
                     reachable.contains(d.getInstallId()),
+                    d.getFrontendSource(),
+                    d.getNextBundleId(),
+                    splitIds(d.getDownloadedBundleIds()),
+                    splitIds(d.getBlockedBundleIds()),
+                    d.getWebViewVersion(),
+                    d.getWebViewPackage(),
+                    d.getInstallPermission(),
+                    d.getNotificationsEnabled(),
+                    d.getNotificationActive(),
+                    d.getNotificationCompleted(),
+                    d.getNotificationFailed(),
+                    d.getBatterySaver(),
+                    d.getBackgroundRestricted(),
+                    d.getFreeStorageBytes(),
+                    d.getLastUpdateError(),
+                    d.getLastUpdateErrorAt(),
                     d.getFirstSeenAt(),
                     d.getLastSeenAt()));
         }
@@ -328,5 +416,54 @@ public class AppDeviceService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private void recordEvent(AppDeviceEntity before, AppDeviceEntity after, Instant now) {
+        if (eventRepo == null) return;
+        String type = before == null ? "FIRST_SEEN" : changedEventType(before, after);
+        if (type == null) return;
+        String detail = switch (type) {
+            case "VERSION_CHANGED" -> "APK version changed";
+            case "BUNDLE_CHANGED" -> "Live bundle state changed";
+            case "ROLLBACK" -> "Live bundle rolled back";
+            case "DIAGNOSTIC_CHANGED" -> "Permission or device health changed";
+            case "UPDATE_ERROR" -> "APK update reported an error";
+            default -> "Device first check-in";
+        };
+        eventRepo.save(AppDeviceEventEntity.builder()
+                .installId(after.getInstallId()).eventType(type)
+                .versionName(after.getVersionName()).versionCode(after.getVersionCode())
+                .bundleId(after.getBundleId()).nextBundleId(after.getNextBundleId())
+                .rollbackBundleId(after.getRollbackBundleId())
+                .pushPermission(after.getPushPermission()).detail(detail).occurredAt(now).build());
+    }
+
+    private static String changedEventType(AppDeviceEntity before, AppDeviceEntity after) {
+        if (!Objects.equals(before.getRollbackBundleId(), after.getRollbackBundleId())
+                && after.getRollbackBundleId() != null) return "ROLLBACK";
+        if (!Objects.equals(before.getLastUpdateError(), after.getLastUpdateError())
+                && after.getLastUpdateError() != null) return "UPDATE_ERROR";
+        if (!Objects.equals(before.getVersionCode(), after.getVersionCode())
+                || !Objects.equals(before.getVersionName(), after.getVersionName())) return "VERSION_CHANGED";
+        if (!Objects.equals(before.getBundleId(), after.getBundleId())
+                || !Objects.equals(before.getNextBundleId(), after.getNextBundleId())
+                || !Objects.equals(before.getFrontendSource(), after.getFrontendSource())) return "BUNDLE_CHANGED";
+        if (!Objects.equals(before.getPushPermission(), after.getPushPermission())
+                || !Objects.equals(before.getNotificationsEnabled(), after.getNotificationsEnabled())
+                || !Objects.equals(before.getInstallPermission(), after.getInstallPermission())
+                || !Objects.equals(before.getBatterySaver(), after.getBatterySaver())
+                || !Objects.equals(before.getBackgroundRestricted(), after.getBackgroundRestricted())) return "DIAGNOSTIC_CHANGED";
+        return null;
+    }
+
+    private static String joinIds(List<String> ids) {
+        if (ids == null) return null;
+        return ids.stream().filter(Objects::nonNull).map(String::trim)
+                .filter(id -> !id.isEmpty()).distinct().collect(Collectors.joining("\n"));
+    }
+
+    private static List<String> splitIds(String ids) {
+        if (ids == null || ids.isBlank()) return List.of();
+        return Arrays.stream(ids.split("\\n")).filter(id -> !id.isBlank()).toList();
     }
 }
