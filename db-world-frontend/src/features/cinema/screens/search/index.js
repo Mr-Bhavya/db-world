@@ -51,13 +51,15 @@ const TopBar = styled(Box)(({ theme }) => ({
   position: 'sticky',
   top: 0,
   zIndex: 10,
-  backgroundColor: 'rgba(0,0,0,0.92)',
-  padding: theme.spacing(3, 3, 2),
+  backgroundColor: 'rgba(0,0,0,0.76)',
+  backdropFilter: 'blur(12px) saturate(125%)',
+  WebkitBackdropFilter: 'blur(12px) saturate(125%)',
+  padding: `calc(${theme.spacing(3)} + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))) ${theme.spacing(3)} ${theme.spacing(2)}`,
   display: 'flex',
   alignItems: 'center',
   gap: theme.spacing(2),
   [theme.breakpoints.down('sm')]: {
-    padding: theme.spacing(2, 1.5, 1.5),
+    padding: `calc(${theme.spacing(2)} + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))) ${theme.spacing(1.5)} ${theme.spacing(1.5)}`,
     gap: theme.spacing(1),
   },
 }));

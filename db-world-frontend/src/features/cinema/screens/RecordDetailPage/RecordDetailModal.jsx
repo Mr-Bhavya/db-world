@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router-dom';
 import CloseIcon from '@mui/icons-material/Close';
 import { HERO_CONTROL_SIZE, HERO_CONTROL_TOP } from './HeroTrailer';
+import NativeStatusBarScrim from '@platform/android/NativeStatusBarScrim';
 import { useT } from '@shared/theme/ThemeContext';
 import RecordDetailContent from './RecordDetailContent';
 import SheetDialog from '@shared/components/SheetDialog';
@@ -162,6 +163,7 @@ export default function RecordDetailModal() {
         },
       }}
     >
+      <NativeStatusBarScrim tint="#101012" zIndex={1400} />
       <Box sx={{ position: 'relative' }}>
         {/* Scrolls away with the hero rather than staying pinned: a pinned
             button collided with the sticky pill nav, which occupies the same

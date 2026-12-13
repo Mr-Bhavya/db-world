@@ -3,7 +3,9 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { useLocation } from 'react-router-dom';
 import { getActiveThemeMode, useThemeMode } from '@shared/theme';
-import { getSystemBarAppearance, THEME_CHANGED_EVENT } from './systemBarAppearance';
+import {
+  getSystemBarAppearance, SYSTEM_INSETS_CHANGED_EVENT, THEME_CHANGED_EVENT,
+} from './systemBarAppearance';
 import NativeAppearance from './nativeAppearanceBridge';
 
 export default function NativeSystemBars() {
@@ -35,6 +37,7 @@ export default function NativeSystemBars() {
                 `${Number(insets?.[edge]) || 0}px`,
               );
             }
+            window.dispatchEvent(new Event(SYSTEM_INSETS_CHANGED_EVENT));
           })
           .catch(error => console.warn('Could not update Android system bars; a native app update may be required', error));
       }

@@ -21,7 +21,10 @@ const REVEAL_FALLBACK_MS = 4000;
    the top offset here as named constants is what lets those two line up — see
    HERO_CONTROL_TOP's use in RecordDetailSheet and RecordDetailModal. */
 export const HERO_CONTROL_SIZE = 44;
-export const HERO_CONTROL_TOP = { xs: 10, md: 18 };
+export const HERO_CONTROL_TOP = {
+  xs: 'calc(10px + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))',
+  md: 18,
+};
 
 const readMutePref = () => {
   try { return localStorage.getItem(MUTE_PREF_KEY) !== 'false'; } catch { return true; }

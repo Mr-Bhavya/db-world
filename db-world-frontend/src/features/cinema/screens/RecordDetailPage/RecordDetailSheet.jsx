@@ -7,6 +7,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useT } from '@shared/theme/ThemeContext';
 import RecordDetailContent from './RecordDetailContent';
 import { HERO_CONTROL_SIZE, HERO_CONTROL_TOP } from './HeroTrailer';
+import NativeStatusBarScrim from '@platform/android/NativeStatusBarScrim';
 
 const SNAP = { peek: '25%', full: '0%', closed: '100%' };
 
@@ -248,6 +249,7 @@ export default function RecordDetailSheet() {
 
   return (
     <>
+      <NativeStatusBarScrim tint="#101012" zIndex={1400} />
       {/* Dimmed backdrop. Blur and dim track the sheet's snap position, so the page
           behind falls further out of focus as the sheet takes over the screen —
           the sheet reads as rising through depth rather than sliding over a flat scrim. */}
@@ -303,7 +305,9 @@ export default function RecordDetailSheet() {
             any brightness, so `T.text` would vanish against a pale poster. */}
         {!personOpen && (
           <Box aria-hidden sx={{
-            position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
+            position: 'absolute',
+            top: 'calc(8px + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))',
+            left: '50%', transform: 'translateX(-50%)',
             zIndex: 31, pointerEvents: 'none',
             width: 42, height: 4, borderRadius: 2,
             bgcolor: alpha('#fff', 0.62),

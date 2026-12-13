@@ -2,6 +2,7 @@ import { getTokens } from '@shared/theme';
 import Constants from '@shared/constants';
 
 export const THEME_CHANGED_EVENT = 'dbworld:theme-changed';
+export const SYSTEM_INSETS_CHANGED_EVENT = 'dbworld:system-insets-changed';
 
 export function getSystemBarAppearance(pathname, mode, override) {
   const tokens = getTokens(mode);

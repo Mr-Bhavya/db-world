@@ -257,9 +257,9 @@ const CinemaPage = ({ pageType = 'home' }) => {
     varName: '--cinema-wash',
     immediate: prefersReducedMotion,
   });
-  // The per-title colour wash is a HOME-only treatment. Movies / TV Shows / genre pages stay
-  // neutral (#141414) so the billboard's soft bottom fade doesn't reveal a coloured page beneath it.
-  // Gated on the VARIANT only, deliberately not on "has a colour yet".
+  // Every browse route uses the same per-title wash. Movies / TV Shows / genre pages
+  // still fade to the neutral #141414 surface below the hero, but matching the hero
+  // colour in the status/header area prevents a red card from sitting under a black bar.
   //
   // It used to also wait for heroColor, so the overlay faded in (opacity, 700ms)
   // at the same moment its colour was tweening in (rAF, 820ms) — two different
@@ -275,7 +275,7 @@ const CinemaPage = ({ pageType = 'home' }) => {
   // (same hook, same duration, same starting value). The opacity transition
   // stays for the real case it serves: switching to Movies / a genre page,
   // where the wash genuinely has to disappear.
-  const showWash = billboardVariant === 'spotlight';
+  const showWash = heroPresent;
   // Device-specific overlay sizing.
   // `solidEnd` is tuned to land just past the hero's bottom edge so the colour
   // wash starts fading exactly where the hero dissolves — the hero and the rails
@@ -390,7 +390,7 @@ const CinemaPage = ({ pageType = 'home' }) => {
 
       {/* Main content */}
       <Box sx={{ position: 'relative', zIndex: 1 }}>
-        <Navbar coverColor={isMobile ? heroColor : null} bleedUnderTop={heroPresent} />
+        <Navbar coverColor={isMobile ? safeHeroColor : null} bleedUnderTop={heroPresent} />
 
         {/* Hero scrolls away naturally with the page (Netflix-style) — no fade or
             parallax. The rails still ride up over its dissolving bottom edge. */}

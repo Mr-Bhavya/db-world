@@ -17,6 +17,7 @@ import { loadStreamFileInfoByRecordId, getRecordProgress } from '@shared/service
 import CommonServices from '@shared/services/CommonServices';
 import Constants from '@shared/constants';
 import { useT } from '@shared/theme/ThemeContext';
+import NativeStatusBarScrim from '@platform/android/NativeStatusBarScrim';
 import { PAGE_MEASURE_SX } from '@shared/layout/pageMeasure';
 import { useRequireAuth } from '@features/auth/useRequireAuth';
 
@@ -659,6 +660,7 @@ export default function RecordDetailContent({
       // Fill the surface (100% of the sheet/modal scroller, 100vh on the full
       // page) so a person with little data doesn't leave a black bar below.
       <Box ref={contentRef} sx={{ bgcolor: surface, minHeight: inModal ? '100%' : '100vh', display: 'flex', flexDirection: 'column' }}>
+        {!inModal && <NativeStatusBarScrim tint="#101012" />}
         <PersonDetailView personId={personId} onBack={closePerson} surface={surface} />
       </Box>
     );
@@ -666,6 +668,7 @@ export default function RecordDetailContent({
 
   return (
     <Box ref={contentRef} sx={{ bgcolor: surface }}>
+      {!inModal && <NativeStatusBarScrim tint="#101012" />}
       <Hero
         record={displayRecord}
         loading={!fullLoaded}

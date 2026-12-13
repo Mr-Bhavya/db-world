@@ -361,12 +361,24 @@ export default function PersonDetailView({ personId, onBack, surface }) {
     >
       {/* Sticky top bar */}
       <Box sx={{
-        position: 'sticky', top: 0, zIndex: 5,
+        position: 'sticky',
+        top: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+        zIndex: 5,
         display: 'flex', alignItems: 'center', gap: 1.5,
         px: { xs: 1.5, sm: 2.5 }, py: 1.25,
         bgcolor: alpha(bg, 0.88),
         backdropFilter: 'blur(12px)',
         borderBottom: `1px solid ${alpha(T.text, 0.08)}`,
+        '&::before': {
+          content: '""',
+          position: 'absolute',
+          inset: 0,
+          top: 'calc(-1 * var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))',
+          zIndex: -1,
+          bgcolor: alpha(bg, 0.88),
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+        },
       }}>
         <IconButton
           onClick={onBack}

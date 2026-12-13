@@ -5,6 +5,14 @@ import { AnimatePresence, motion } from 'framer-motion';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { useT } from '@shared/theme/ThemeContext';
 import { PAGE_MEASURE_SX, PAGE_PX } from '@shared/layout/pageMeasure';
+import { SYSTEM_INSETS_CHANGED_EVENT } from '@platform/android/systemBarAppearance';
+
+const readStatusInset = () => {
+  if (typeof window === 'undefined') return 0;
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue('--db-safe-area-inset-top');
+  return Number.parseFloat(value) || 0;
+};
 
 /**
  * Sticky horizontal pill nav with IntersectionObserver-driven scrollspy.
@@ -32,8 +40,16 @@ export default function PillNav({
   const T = useT();
   const [active, setActive] = useState(sections[0]?.id);
   const [stuck, setStuck] = useState(false);
+  const [statusInset, setStatusInset] = useState(readStatusInset);
+  const effectiveStickyOffset = stickyOffset + statusInset;
   const barRef = useRef(null);
   const sentinelRef = useRef(null);
+
+  useEffect(() => {
+    const update = () => setStatusInset(readStatusInset());
+    window.addEventListener(SYSTEM_INSETS_CHANGED_EVENT, update);
+    return () => window.removeEventListener(SYSTEM_INSETS_CHANGED_EVENT, update);
+  }, []);
 
   // A zero-height marker directly above the bar: once it leaves the top of the
   // scroller, the bar is pinned. Cheaper and less jittery than reading
@@ -44,11 +60,11 @@ export default function PillNav({
     if (!el || typeof IntersectionObserver === 'undefined') return undefined;
     const io = new IntersectionObserver(
       ([entry]) => setStuck(!entry.isIntersecting),
-      { root: scrollRoot, rootMargin: `-${stickyOffset + 1}px 0px 0px 0px`, threshold: 0 },
+      { root: scrollRoot, rootMargin: `-${effectiveStickyOffset + 1}px 0px 0px 0px`, threshold: 0 },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [scrollRoot, stickyOffset]);
+  }, [scrollRoot, effectiveStickyOffset]);
 
   useEffect(() => {
     if (!sections.length) return;
@@ -65,7 +81,7 @@ export default function PillNav({
         root: scrollRoot,
         // Bias toward the top half — so a section feels "active" once its top
         // is reasonably near the sticky pill bar, not only when fully visible.
-        rootMargin: `-${stickyOffset + 60}px 0px -45% 0px`,
+        rootMargin: `-${effectiveStickyOffset + 60}px 0px -45% 0px`,
         threshold: [0, 0.25, 0.5, 0.75, 1],
       },
     );
@@ -75,7 +91,7 @@ export default function PillNav({
       if (el) observer.observe(el);
     });
     return () => observer.disconnect();
-  }, [sections, scrollRoot, stickyOffset]);
+  }, [sections, scrollRoot, effectiveStickyOffset]);
 
   // Center the active pill within the horizontally-scrolling bar.
   // NOTE: must scroll the bar HORIZONTALLY ourselves — never scrollIntoView.
@@ -105,10 +121,10 @@ export default function PillNav({
       if (root && typeof root.scrollTo === 'function') {
         const rootRect = root.getBoundingClientRect();
         const elRect   = el.getBoundingClientRect();
-        const top = root.scrollTop + (elRect.top - rootRect.top) - stickyOffset - 56;
+        const top = root.scrollTop + (elRect.top - rootRect.top) - effectiveStickyOffset - 56;
         root.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
       } else {
-        const y = window.scrollY + el.getBoundingClientRect().top - stickyOffset - 64;
+        const y = window.scrollY + el.getBoundingClientRect().top - effectiveStickyOffset - 64;
         window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
       }
     });
@@ -121,7 +137,7 @@ export default function PillNav({
 
     <Box sx={{
       position: 'sticky',
-      top: stickyOffset,
+      top: `calc(${stickyOffset}px + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))`,
       zIndex: 10,
       // Lower opacity + saturation boost so content reads as blurring THROUGH the
       // bar as it scrolls behind, rather than sliding under a flat panel.
@@ -145,6 +161,19 @@ export default function PillNav({
       borderBottom: `1px solid ${stuck ? alpha(T.text, 0.08) : 'transparent'}`,
       boxShadow: stuck ? `0 2px 16px ${alpha(T.text, 0.06)}` : 'none',
       transition: 'border-color .2s ease, box-shadow .2s ease',
+      '&::before': {
+        content: '""',
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        top: 'calc(-1 * var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))',
+        bottom: 0,
+        zIndex: -1,
+        pointerEvents: 'none',
+        bgcolor: alpha(T.bg === '#000000' ? '#141414' : T.bg, 0.72),
+        backdropFilter: stuck ? 'blur(22px) saturate(180%)' : 'blur(12px) saturate(125%)',
+        WebkitBackdropFilter: stuck ? 'blur(22px) saturate(180%)' : 'blur(12px) saturate(125%)',
+      },
     }}>
       {/* The shared measure, or the pills drift out of alignment with the sections they
           scroll to. Only the phone inset differs: the pills are a horizontal scroller and
