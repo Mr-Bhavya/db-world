@@ -115,7 +115,9 @@ const AdminLayoutInner = () => {
       <Box sx={{
         display: 'flex', alignItems: 'center',
         justifyContent: showFull ? 'space-between' : 'center',
-        px: showFull ? 2 : 0, py: 2, minHeight: 60,
+        px: showFull ? 2 : 0, pb: 2,
+        pt: 'calc(16px + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))',
+        minHeight: 60,
         borderBottom: `1px solid ${T.border}`,
       }}>
         {showFull && (
@@ -338,7 +340,10 @@ const AdminLayoutInner = () => {
         {/* Top bar */}
         <Box sx={{
           display: 'flex', alignItems: 'center', gap: 1.5,
-          px: 2, height: 52, flexShrink: 0,
+          px: 2,
+          pt: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+          height: 'calc(52px + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))',
+          flexShrink: 0,
           borderBottom: `1px solid ${T.border}`,
           bgcolor: T.topbar,
           boxShadow: '0 1px 0 rgba(255,255,255,0.04)',

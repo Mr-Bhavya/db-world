@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
     private int systemBarColor = Color.BLACK;
     private boolean darkSystemBarIcons;
     private boolean immersive;
+    private Insets systemBarInsets = Insets.NONE;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -41,11 +42,10 @@ public class MainActivity extends BridgeActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         View content = findViewById(android.R.id.content);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(
+            systemBarInsets = windowInsets.getInsetsIgnoringVisibility(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets keyboard = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-            view.setPadding(immersive ? 0 : bars.left, immersive ? 0 : bars.top,
-                    immersive ? 0 : bars.right, Math.max(immersive ? 0 : bars.bottom, keyboard.bottom));
+            view.setPadding(0, 0, 0, keyboard.bottom);
             return WindowInsetsCompat.CONSUMED;
         });
         applySystemBars();
@@ -126,6 +126,19 @@ public class MainActivity extends BridgeActivity {
         darkSystemBarIcons = darkIcons;
         immersive = fullscreen;
         applySystemBars();
+    }
+
+    public int cssSystemBarInset(char edge) {
+        if (immersive) return 0;
+        float density = getResources().getDisplayMetrics().density;
+        int pixels = switch (edge) {
+            case 'l' -> systemBarInsets.left;
+            case 't' -> systemBarInsets.top;
+            case 'r' -> systemBarInsets.right;
+            case 'b' -> systemBarInsets.bottom;
+            default -> 0;
+        };
+        return Math.round(pixels / density);
     }
 
     @SuppressWarnings("deprecation")

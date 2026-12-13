@@ -27,6 +27,15 @@ export default function NativeSystemBars() {
     const apply = () => {
       if (!disposed) {
         void NativeAppearance.setSystemBars({ color, darkIcons, immersive })
+          .then((insets) => {
+            const root = document.documentElement;
+            for (const edge of ['left', 'top', 'right', 'bottom']) {
+              root.style.setProperty(
+                `--db-safe-area-inset-${edge}`,
+                `${Number(insets?.[edge]) || 0}px`,
+              );
+            }
+          })
           .catch(error => console.warn('Could not update Android system bars; a native app update may be required', error));
       }
     };

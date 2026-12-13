@@ -374,6 +374,8 @@ const ThemedApp = () => {
   // AdSense might land on.
   const isPlayerRoute = location.pathname.includes('/player');
   const isAdminRoute  = location.pathname.startsWith(Constants.DB_ADMIN_BASE_ROUTE);
+  const isCinemaRoute = location.pathname === Constants.DB_CINEMA_ROUTE
+    || location.pathname.startsWith(`${Constants.DB_CINEMA_ROUTE}/`);
   const showFooter    = !isPlayerRoute && !isAdminRoute;
 
   const overlayOpen = !!background;
@@ -474,7 +476,13 @@ const ThemedApp = () => {
             {!isPlayerRoute && <Header />}
             {/* `minWidth: 0` alone is not enough here — see the width:100% note on the page shells
                 this wraps. A flex item with auto side margins does not stretch. */}
-            <Box component="main" sx={{ flex: '1 0 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <Box component="main" sx={{
+              flex: '1 0 auto', minWidth: 0, display: 'flex', flexDirection: 'column',
+              pt: isCinemaRoute || isPlayerRoute || isAdminRoute ? 0
+                : 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+              pb: isPlayerRoute ? 0
+                : 'var(--db-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))',
+            }}>
             <Suspense fallback={<AppLoader variant="bar" />}>
               <Routes location={background || location}>
                 {renderRoutes(routeConfig.public)}

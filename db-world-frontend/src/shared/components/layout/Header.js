@@ -456,13 +456,26 @@ const Header = () => {
         position="fixed"
         elevation={0}
         sx={{
-          bgcolor: scrolled ? scrolledBg : 'transparent',
+          pt: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+          bgcolor: 'transparent',
           backgroundImage: 'none',
-          backdropFilter: scrolled && !isAndroid ? 'blur(14px)' : 'none',
-          borderBottom: scrolled ? `1px solid ${T.glassBorder}` : 'none',
-          transition: isAndroid ? 'none' :
-            'background-color 0.28s ease, backdrop-filter 0.28s ease, border-color 0.28s ease',
+          borderBottom: 'none',
           zIndex: 1200,
+          '&::before': {
+            content: '""',
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+            bottom: 0,
+            pointerEvents: 'none',
+            bgcolor: scrolled ? scrolledBg : 'transparent',
+            backdropFilter: scrolled && !isAndroid ? 'blur(14px)' : 'none',
+            borderBottom: scrolled ? `1px solid ${T.glassBorder}` : 'none',
+            transition: isAndroid ? 'none'
+              : 'background-color 0.28s ease, backdrop-filter 0.28s ease, border-color 0.28s ease',
+          },
+          '& > *': { position: 'relative', zIndex: 1 },
         }}
       >
         <Container

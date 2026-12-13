@@ -34,7 +34,12 @@ public class NativeAppearancePlugin extends Plugin {
                 return;
             }
             activity.setSystemBars(parsedColor, darkIcons, immersive);
-            call.resolve();
+            JSObject result = new JSObject();
+            result.put("left", activity.cssSystemBarInset('l'));
+            result.put("top", activity.cssSystemBarInset('t'));
+            result.put("right", activity.cssSystemBarInset('r'));
+            result.put("bottom", activity.cssSystemBarInset('b'));
+            call.resolve(result);
         });
     }
 

@@ -62,19 +62,26 @@ function DownloadNavIcon() {
 const StyledAppBar = styled(AppBar, {
   shouldForwardProp: (p) => !['scrolled', 'coverColor'].includes(p),
 })(({ scrolled, coverColor, theme }) => ({
-  background: scrolled
-    ? alpha(theme.palette.background.paper ?? '#141414', 0.97)
-    : coverColor
-      ? 'transparent'
-      : `linear-gradient(180deg, ${alpha(theme.palette.common.black, 0.75)} 0%, transparent 100%)`,
-  // NO backdrop-filter. The scrolled background is 0.97 alpha — visually opaque — so a
-  // blur behind it could never be seen, but it still forced the compositor to re-sample
-  // the full width of the page behind the bar on every scroll frame. That was the bulk
-  // of the scroll cost on Android, paid for an effect nobody can see.
-  boxShadow: scrolled ? `0 1px 0 ${alpha(theme.palette.common.white, 0.06)}` : 'none',
-  borderBottom: 'none',
-  transition: Capacitor.getPlatform() === 'android' ? 'none' : 'background 0.4s ease',
+  background: 'transparent',
   backgroundImage: 'none',
+  boxShadow: 'none',
+  borderBottom: 'none',
+  '&::before': {
+    content: '""',
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+    bottom: 0,
+    pointerEvents: 'none',
+    background: scrolled
+      ? alpha(theme.palette.background.paper ?? '#141414', 0.97)
+      : coverColor ? 'transparent'
+        : `linear-gradient(180deg, ${alpha(theme.palette.common.black, 0.75)} 0%, transparent 100%)`,
+    boxShadow: scrolled ? `0 1px 0 ${alpha(theme.palette.common.white, 0.06)}` : 'none',
+    transition: Capacitor.getPlatform() === 'android' ? 'none' : 'background 0.4s ease',
+  },
+  '& > *': { position: 'relative', zIndex: 1 },
 }));
 
 /** Desktop text-only nav link */
@@ -123,7 +130,7 @@ const NavLink = styled(Button, {
  */
 const FloatingNavWrapper = styled(Box)(() => ({
   position: 'fixed',
-  bottom: 16,
+  bottom: 'calc(16px + var(--db-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))',
   left: 0,
   right: 0,
   zIndex: 1200,
@@ -578,6 +585,7 @@ function Navbar({ coverColor, bleedUnderTop = false }) {
         position="fixed"
         scrolled={isScrolled}
         coverColor={isMobile ? (coverColor ?? null) : null}
+        sx={{ pt: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))' }}
       >
         <Toolbar sx={{ minHeight: { xs: `${MOBILE_TOOLBAR_H}px`, md: '68px' }, px: { xs: 1.5, md: 4 } }}>
 
@@ -704,7 +712,13 @@ function Navbar({ coverColor, bleedUnderTop = false }) {
       ── */}
       {/* Skipped when a hero is present: it reserves this band itself, with the same
           constant. See navMetrics. */}
-      <Box sx={{ height: { xs: bleedUnderTop ? '0px' : `${MOBILE_TOOLBAR_H}px`, md: '0px' } }} />
+      <Box sx={{
+        height: {
+          xs: bleedUnderTop ? '0px'
+            : `calc(${MOBILE_TOOLBAR_H}px + var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px)))`,
+          md: '0px',
+        },
+      }} />
 
       {/* ── Floating pill bottom navigation (mobile only) ── */}
       {isMobile && (
