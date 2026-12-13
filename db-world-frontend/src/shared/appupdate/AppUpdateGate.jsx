@@ -53,7 +53,7 @@ export function shouldOpenBrowserForUpdateFailure(cause) {
   const code = String(cause?.code ?? '').toUpperCase();
   const message = String(cause?.message ?? '');
   return code === 'DOWNLOAD_START_FAILED'
-    || /Could not start update download|Download storage is unavailable|not implemented on android/i.test(message);
+    || /Could not start update download|Download storage is unavailable|valid HTTPS URL and version code are required|not implemented on android/i.test(message);
 }
 
 /**

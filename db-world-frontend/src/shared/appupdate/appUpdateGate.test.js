@@ -20,6 +20,9 @@ describe('isUpdateRequired', () => {
       expect(shouldOpenBrowserForUpdateFailure({
         message: 'The AppUpdate plugin is not implemented on android',
       })).toBe(true);
+      expect(shouldOpenBrowserForUpdateFailure({
+        message: 'A valid HTTPS URL and version code are required',
+      })).toBe(true);
     });
 
     it('does not hide package-verification failures behind the browser', () => {
