@@ -39,6 +39,27 @@ export function validateSeoPage(url, response, html) {
     `${url}: empty SPA shell`);
 }
 
+export function validateGeneratorDocument(url, response, html) {
+  assert.equal(response.status, 200, `${url}: isolated generator must return HTTP 200`);
+  assert.match(html, /<meta name="dbworld-generator" content="isolated">/,
+    `${url}: expected the isolated generator, not the main app`);
+  const csp = response.headers.get('Content-Security-Policy') ?? '';
+  for (const [directive, value] of [
+    ['default-src', "'none'"], ['script-src', "'self'"], ['connect-src', "'none'"],
+    ['frame-ancestors', "'none'"], ['object-src', "'none'"],
+  ]) {
+    assert.match(csp, new RegExp(`(?:^|;)\\s*${directive}\\s+${value}\\s*(?:;|$)`),
+      `${url}: missing strict ${directive}`);
+  }
+  const scripts = [...html.matchAll(/<script\b[^>]*>/gi)];
+  assert.ok(scripts.length > 0, `${url}: missing generator entry script`);
+  for (const [tag] of scripts) {
+    const src = attribute(tag, 'src');
+    assert.ok(src && new URL(src, url).origin === new URL(url).origin,
+      `${url}: unexpected inline or external script`);
+  }
+}
+
 export async function checkSeo(origin = 'https://db-world.in', fetchPage = fetch) {
   const base = new URL(origin);
   assert.ok(['http:', 'https:'].includes(base.protocol), 'Expected an HTTP(S) site origin');
@@ -60,6 +81,12 @@ export async function checkSeo(origin = 'https://db-world.in', fetchPage = fetch
   for (const path of paths) {
     assert.ok(locations.includes(new URL(path, base).href), `Landing page missing from sitemap: ${path}`);
   }
+  const generatorUrl = new URL('/db-password-manager/generate-password', base).href;
+  const generator = await fetchPage(generatorUrl, {
+    ...options(), headers: { 'User-Agent': 'DBWorld-Deployment-Smoke', 'Cache-Control': 'no-cache' },
+  });
+  validateGeneratorDocument(generatorUrl, generator, await generator.text());
+  console.log(`PASS ${generatorUrl} (isolated interactive document and security policy)`);
   for (const section of ['browse', 'movie', 'tv-shows']) {
     const genre = locations.map(value => new URL(value))
       .find(url => url.origin === base.origin &&

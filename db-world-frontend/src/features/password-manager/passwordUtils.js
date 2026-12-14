@@ -6,128 +6,7 @@
  * both now import from here.
  */
 
-// ─── Character pools ──────────────────────────────────────────────────────────
-export const POOLS = {
-  upper:   'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-  lower:   'abcdefghijklmnopqrstuvwxyz',
-  numbers: '0123456789',
-  symbols: '!@#$%^&*()-_=+[]{}|;:,.<>?',
-};
-
-// Characters that are easy to confuse (O/0, l/1/I, etc.)
-const SIMILAR = /[O0Il1|`'".,;:]/g;
-
-// ─── Unbiased CSPRNG integer in [0, max) via rejection sampling ───────────────
-const randomInt = (max) => {
-  if (max <= 0) return 0;
-  const limit = Math.floor(0xffffffff / max) * max;
-  const arr = new Uint32Array(1);
-  let x;
-  do {
-    crypto.getRandomValues(arr);
-    x = arr[0];
-  } while (x >= limit);
-  return x % max;
-};
-
-const pick = (charset) => charset[randomInt(charset.length)];
-
-// Fisher–Yates shuffle backed by the CSPRNG.
-const shuffle = (arr) => {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-};
-
-/**
- * Generate a cryptographically secure random password.
- * Guarantees at least one character from every enabled pool.
- */
-export const generatePassword = ({
-  length = 16,
-  upper = true,
-  lower = true,
-  numbers = true,
-  symbols = true,
-  excludeSimilar = false,
-} = {}) => {
-  const clean = (s) => (excludeSimilar ? s.replace(SIMILAR, '') : s);
-
-  const active = [
-    upper   && clean(POOLS.upper),
-    lower   && clean(POOLS.lower),
-    numbers && clean(POOLS.numbers),
-    symbols && clean(POOLS.symbols),
-  ].filter(Boolean);
-
-  if (active.length === 0) return '';
-
-  const all = active.join('');
-  const len = Math.max(length, active.length);
-
-  // One guaranteed char from each active pool, then fill the rest.
-  const out = active.map(pick);
-  while (out.length < len) out.push(pick(all));
-
-  return shuffle(out).join('');
-};
-
-// ─── Passphrase mode ──────────────────────────────────────────────────────────
-// Compact, memorable, unambiguous word list (EFF-style short words).
-export const WORDS = [
-  'able','acid','aged','also','arch','army','atom','aunt','away','baby','back','bald',
-  'band','bank','barn','base','bath','bead','beam','bean','bear','beat','bell','belt',
-  'bend','best','bike','bird','bite','blue','boat','body','bold','bolt','bone','book',
-  'boot','born','boss','both','bowl','brave','bread','brick','bright','bring','brush',
-  'cabin','cable','cake','calm','camp','cane','card','care','cart','case','cash','cave',
-  'cell','chair','chalk','charm','chart','chase','cheer','chess','chief','chin','city',
-  'clay','clean','clear','click','cliff','climb','clock','cloud','coal','coast','coat',
-  'code','coin','cold','comet','cook','cool','coral','cost','crab','craft','crane','crew',
-  'crop','cube','curl','daily','dance','dark','dash','dawn','deal','deer','desk','dial',
-  'dice','disk','dive','dock','dome','door','dove','draft','dream','dress','drift','drop',
-  'drum','duck','dune','dusk','eagle','early','earth','east','echo','edge','elbow','elf',
-  'elite','ember','entry','fable','fair','fall','farm','fast','fern','film','fire','fish',
-  'flag','flame','flint','float','flood','flute','foam','foil','fold','fork','fort','frog',
-  'frost','fuel','gate','gear','gift','glad','glass','globe','glow','goat','gold','golf',
-  'grape','grass','grid','grip','grove','half','hall','hand','hawk','haze','herb','hero',
-  'hill','hive','hold','home','honey','hood','hope','horn','host','hour','hunt','ideal',
-  'iron','isle','item','ivory','jade','joke','jump','keen','kite','knot','lace','lake',
-  'lamp','land','lane','leaf','leap','lemon','lens','level','light','lily','lime','link',
-  'lion','list','load','lock','loft','lunar','maple','march','mark','mask','mast','maze',
-  'mint','mist','moon','moss','moth','music','navy','nest','night','noble','north','note',
-  'oak','oasis','ocean','olive','onyx','opal','orbit','otter','owl','palm','panda','park',
-  'path','peak','pearl','pilot','pine','plum','pond','post','print','prism','pulse','pond',
-  'quartz','quest','quick','quiet','radar','rain','ranch','raven','reef','rice','ridge',
-  'ring','river','road','robin','rock','root','rope','rose','ruby','safe','sage','sail',
-  'salt','sand','scarf','scout','seal','seed','shade','shard','shark','sheep','shell','ship',
-  'shore','silk','silver','sky','slate','sled','snow','soft','solar','song','south','spark',
-  'spice','spine','spool','sport','spring','stag','star','steam','steel','stem','stone','storm',
-  'straw','swan','swift','table','tape','teal','tent','tide','tiger','tile','toast','token',
-  'topaz','torch','tower','track','trail','tree','tribe','trout','tulip','tuna','vapor','vast',
-  'vault','vine','violet','vivid','wave','west','whale','wheat','wind','wing','wolf','wood',
-  'wool','yarn','zebra','zero','zone',
-];
-
-/**
- * Generate a memorable passphrase, e.g. "Brave-Tiger-Coral-42".
- */
-export const generatePassphrase = ({
-  words = 4,
-  separator = '-',
-  capitalize = true,
-  number = true,
-} = {}) => {
-  const parts = [];
-  for (let i = 0; i < words; i++) {
-    let w = WORDS[randomInt(WORDS.length)];
-    if (capitalize) w = w.charAt(0).toUpperCase() + w.slice(1);
-    parts.push(w);
-  }
-  if (number) parts.push(String(randomInt(90) + 10)); // 10–99
-  return parts.join(separator);
-};
+export { generatePassword, generatePassphrase, WORDS, POOLS } from './generatorUtils';
 
 // ─── Strength scoring ─────────────────────────────────────────────────────────
 // Levels are index 0..4. Colors are chosen to hold 4.5:1 on both black + white.
@@ -147,6 +26,16 @@ const activePoolSize = (pw) => {
   if (/[0-9]/.test(pw)) size += 10;
   if (/[^a-zA-Z0-9]/.test(pw)) size += 32;
   return size || 1;
+};
+
+// Generated values carry a policy-derived entropy bound. The legacy scorer
+// below remains unchanged because the vault shares its scale with the server.
+export const generatorStrength = (bits) => {
+  const level = bits < 28 ? 1 : bits < 40 ? 2 : bits < 60 ? 3 : bits < 90 ? 4 : 5;
+  return {
+    bits, level, pct: Math.min(100, Math.round(bits / 128 * 100)),
+    ...STRENGTH_LEVELS[level],
+  };
 };
 
 /**

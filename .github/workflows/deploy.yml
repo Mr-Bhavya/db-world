@@ -141,7 +141,7 @@ jobs:
           FRONTEND_ENV_PRODUCTION: ${{ secrets.FRONTEND_ENV_PRODUCTION }}
         run: |
           npm ci --no-audit --no-fund
-          npm test -- --run worker.test.js src/features/ipo/utils/format.test.js
+          npm test -- --run worker.test.js src/features/ipo/utils/format.test.js src/features/password-manager/generatorUtils.test.js src/features/password-manager/passwordUtils.test.js
           node --test scripts/prerender-seo.node-test.mjs
           node --test ../scripts/ci/check-seo.test.mjs
           # No silent fallback to `npm run build`. That path compiles fine with no

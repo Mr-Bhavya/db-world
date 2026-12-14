@@ -4,6 +4,33 @@ import path from 'path'
 import fs from 'node:fs'
 import os from 'node:os'
 import prerenderSeoPlugin from './scripts/prerender-seo.mjs'
+import { GENERATOR_PATH, GENERATOR_CSP } from './worker.js'
+
+const isolatedGeneratorPlugin = () => {
+  const rewrite = (secure) => (req, res, next) => {
+    const pathname = req.url?.split('?')[0]
+    if ([GENERATOR_PATH, '/generator', '/generator.html'].includes(pathname)) {
+      req.url = '/generator.html'
+      if (secure) res.setHeader('Content-Security-Policy', `${GENERATOR_CSP}; frame-ancestors 'none'`)
+    }
+    next()
+  }
+  return {
+    name: 'dbworld-isolated-generator',
+    configureServer(server) { server.middlewares.use(rewrite(false)) },
+    configurePreviewServer(server) { server.middlewares.use(rewrite(true)) },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, context) {
+        if (context.server || !context.filename.endsWith('generator.html')) return html
+        return { html, tags: [{
+          tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: GENERATOR_CSP },
+          injectTo: 'head-prepend',
+        }] }
+      },
+    },
+  }
+}
 
 const localMediaPlugin = (files) => ({
   name: 'dbworld-local-player-media',
@@ -56,7 +83,7 @@ export default defineConfig(({ mode }) => {
     || path.join(os.homedir(), 'Downloads', 'db', 'sample-web.mp4')
 
   return {
-    plugins: [react(), prerenderSeoPlugin(), localMediaPlugin({
+    plugins: [react(), prerenderSeoPlugin(), isolatedGeneratorPlugin(), localMediaPlugin({
       '/__local-player-media/sample.mkv': { filePath: localPlayerMedia, contentType: 'video/x-matroska' },
       '/__local-player-media/sample.mp4': { filePath: localWebMedia, contentType: 'video/mp4' },
     })],
@@ -138,6 +165,10 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist',
       sourcemap: false,
       rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          generator: path.resolve(__dirname, 'generator.html'),
+        },
         output: {
           manualChunks: {
             vendor:  ['react', 'react-dom', 'react-router-dom'],

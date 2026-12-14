@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { validateSeoPage } from './check-seo.mjs';
+import { validateSeoPage, validateGeneratorDocument } from './check-seo.mjs';
 
 const url = 'https://db-world.in/';
 const html = `<html><head><title>DB World</title><meta name="description" content="Public apps and tools.">
@@ -25,4 +25,17 @@ test('rejects a generic SPA shell or wrong canonical', () => {
     /no server-rendered heading/);
   assert.throws(() => validateSeoPage(url, response(), html.replace('href="https://db-world.in/"', 'href="https://db-world.in/about"')),
     /canonical mismatch/);
+});
+
+test('requires a separate generator document and restrictive script/network policies', () => {
+  const generator = '<meta name="dbworld-generator" content="isolated"><script type="module" src="/assets/generator.js"></script>';
+  const policy = "default-src 'none'; script-src 'self'; connect-src 'none'; frame-ancestors 'none'; object-src 'none'";
+  assert.doesNotThrow(() => validateGeneratorDocument(url, response({ 'Content-Security-Policy': policy }), generator));
+  assert.throws(() => validateGeneratorDocument(url, response(), generator), /strict default-src/);
+  assert.throws(() => validateGeneratorDocument(url, response({ 'Content-Security-Policy': policy }), html), /isolated generator/);
+  assert.throws(() => validateGeneratorDocument(url, response({ 'Content-Security-Policy': policy }),
+    generator + '<script src="https://ads.example/script.js"></script>'), /unexpected inline or external script/);
+  assert.throws(() => validateGeneratorDocument(url, response({
+    'Content-Security-Policy': policy.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'"),
+  }), generator), /strict script-src/);
 });

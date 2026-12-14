@@ -35,7 +35,7 @@ jobs:
         run: node --test ../scripts/ci/native-fingerprint.test.cjs
       - name: Test crawler routing and SEO checks
         run: |
-          npm test -- --run worker.test.js src/features/ipo/utils/format.test.js
+          npm test -- --run worker.test.js src/features/ipo/utils/format.test.js src/features/password-manager/generatorUtils.test.js src/features/password-manager/passwordUtils.test.js
           node --test scripts/prerender-seo.node-test.mjs
           node --test ../scripts/ci/check-seo.test.mjs
       - name: Lint

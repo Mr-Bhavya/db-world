@@ -58,8 +58,16 @@ const LogOut            = lazy(() => import('@features/auth/LogOut'));
 const Registration      = lazy(() => import('@features/users/registration'));
 const ResetPassword     = lazy(() => import('@features/auth/ResetPassword'));
 const VerifyEmail       = lazy(() => import('@features/auth/VerifyEmail'));
+// A document navigation removes scripts already loaded by the main SPA.
+function GeneratorDocument() {
+  useEffect(() => {
+    window.location.replace(Capacitor.isNativePlatform() ?
+      new URL('/generator.html', window.location.href).href : Constants.DB_GENERATE_PASSWORD_ROUTE);
+  }, []);
+  return <Box role="status">Opening the isolated password generator...</Box>;
+}
+
 const PasswordManagment = lazy(() => import('@features/password-manager/PasswordManagement'));
-const GeneratePassword  = lazy(() => import('@features/password-manager/GeneratePassword'));
 const AddPassword       = lazy(() => import('@features/password-manager/AddPassword'));
 const ViewPassword      = lazy(() => import('@features/password-manager/ViewPassword'));
 const VaultTrash        = lazy(() => import('@features/password-manager/VaultTrash'));
@@ -242,10 +250,7 @@ const routeConfig = {
     { path: Constants.DB_GAMES_MINESWEEPER_ROUTE,  element: <Minesweeper /> },
     { path: Constants.DB_GAMES_CONNECT_FOUR_ROUTE, element: <ConnectFour /> },
     { path: Constants.DB_PASSWORD_MANAGER_ROUTE, element: <PasswordManagment />, exact: true },
-    // Public: the generator is entirely self-contained — no API call, no storage, no auth —
-    // so gating it only stopped people using a tool that works fine signed out, and kept a
-    // genuinely useful page out of every search index.
-    { path: Constants.DB_GENERATE_PASSWORD_ROUTE, element: <GeneratePassword /> },
+    { path: Constants.DB_GENERATE_PASSWORD_ROUTE, element: <GeneratorDocument /> },
     { path: Constants.DB_PLAYER_DEMO_ROUTE, element: <LazyPlayerDemo /> },
     { path: Constants.DB_WALLET_SHARE_ROUTE, element: <LazySharedDocument /> },
 

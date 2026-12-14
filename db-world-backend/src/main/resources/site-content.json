@@ -213,13 +213,13 @@
           "heading": "When to use a passphrase",
           "paragraphs": [
             "Passphrase mode joins randomly selected words. Increasing the word count increases the number of possible combinations. A sentence or quotation you invent yourself is not equivalent to randomly chosen words.",
-            "This generator uses a compact word list, so do not compare its word count directly with generators that use larger dictionaries. Prefer more words for a high-value account and check the destination's length limit."
+            "Passphrases use a licensed dictionary of 2,048 distinct English words, with six words by default. Strength is estimated from the generation choices, not from the apparent length of dictionary words. Capitalisation and separators do not add randomness. Check the destination's length limit. These are account passphrases, not wallet recovery phrases."
           ]
         },
         {
           "heading": "Copy and store carefully",
           "paragraphs": [
-            "The recent-value list belongs to this page session, not a saved vault. Store a password securely before leaving the page. Copying places the value on your clipboard, where other software or clipboard history may be able to read it.",
+            "Recent-value history is off by default. If enabled, it belongs to this page session, not a saved vault, and can be cleared or hidden. The generator runs in a separate ad-free document. Store a password securely before leaving the page. Copying places the value on your clipboard, where other software or clipboard history may be able to read it. Automatic clipboard clearing is best effort, not a guarantee.",
             "Avoid generating or copying real account passwords on a shared or untrusted device. Never email a password to support."
           ]
         }

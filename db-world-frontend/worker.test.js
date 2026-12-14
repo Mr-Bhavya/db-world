@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import worker, { STATIC_SEO_PATHS, upstreamPath } from './worker';
+import worker, { GENERATOR_PATH, GENERATOR_CSP, STATIC_SEO_PATHS, upstreamPath } from './worker';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -26,13 +26,49 @@ describe('Cloudflare SEO worker routing', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(['/privacy', '/db-games/snake', '/db-password-manager/generate-password', '/db-games/unknown'])(
+  it.each(['/privacy', '/db-games/snake', '/db-games/unknown'])(
     'keeps the normal visitor experience on %s', async (path) => {
       const assets = vi.fn().mockResolvedValue(new Response('Interactive SPA'));
       const request = new Request(`https://db-world.in${path}`);
       await worker.fetch(request, { ASSETS: { fetch: assets } });
       expect(assets).toHaveBeenCalledWith(request);
     });
+
+  it.each(['GET', 'HEAD'])('serves an isolated generator document for ordinary %s visitors', async (method) => {
+    const html = '<meta name="dbworld-generator" content="isolated"><div id="root"></div>';
+    const assets = vi.fn().mockResolvedValue(new Response(html, {
+      headers: { 'Content-Type': 'text/html' },
+    }));
+    const response = await worker.fetch(new Request(`https://db-world.in${GENERATOR_PATH}`, {
+      method, headers: { Cookie: 'private=session', Authorization: 'Bearer private' },
+    }), { ASSETS: { fetch: assets } });
+    const request = assets.mock.calls[0][0];
+    expect(new URL(request.url).pathname).toBe('/generator');
+    expect(request.headers.has('cookie')).toBe(false);
+    expect(request.headers.has('authorization')).toBe(false);
+    expect(response.headers.get('Content-Security-Policy')).toBe(`${GENERATOR_CSP}; frame-ancestors 'none'`);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Cross-Origin-Opener-Policy')).toBe('same-origin');
+    expect(await response.text()).toBe(method === 'HEAD' ? '' : html);
+  });
+
+  it('does not silently fall back to the ad-supported app when the isolated entry is absent', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await worker.fetch(new Request(`https://db-world.in${GENERATOR_PATH}`), {
+        ASSETS: { fetch: vi.fn().mockResolvedValue(new Response('<div id="root"></div>')) },
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+      expect(log).toHaveBeenCalled();
+    } finally { log.mockRestore(); }
+  });
+
+  it.each(['/generator', '/generator.html'])('canonicalises the internal document alias %s', async path => {
+    const response = await worker.fetch(new Request(`https://db-world.in${path}`), {});
+    expect(response.status).toBe(301);
+    expect(response.headers.get('Location')).toBe(`https://db-world.in${GENERATOR_PATH}`);
+  });
 
   it('fails explicitly instead of presenting a missing prerender as indexable SPA HTML', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

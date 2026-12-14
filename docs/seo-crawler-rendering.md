@@ -154,6 +154,71 @@ a zero price band. Known positive partial bounds remain visible, inverted ranges
 are omitted, and derived figures use a valid positive offer price. Zero GMP is
 still a real reading and is not hidden.
 
+#### Isolated password generator
+
+The public generator now has its own Vite HTML entry, `generator.html`.
+Normal visitors to `/db-password-manager/generate-password` receive that entry,
+not the main app document. Navigating there inside the SPA triggers a document
+navigation before any generator is mounted, removing the main app's advertising
+scripts. The packaged native app navigates to its local `generator.html`.
+Native-device behavior still requires device validation.
+
+The Worker adds a restrictive Content Security Policy: scripts must be
+same-origin, connections are disallowed, and objects, framing and form submission
+are disabled. A build-injected CSP meta also protects the standalone asset.
+Inline styles remain allowed for MUI/Emotion. This is not a separate-origin
+security boundary and cannot protect against a compromised first-party bundle,
+malicious browser extensions or an untrusted device. Do not relax the policy to
+add advertising or analytics. Missing standalone assets fail with a logged 503,
+not an ad-supported SPA fallback. Search crawlers still receive the shared
+source-based editorial prerender at the same canonical URL.
+
+Generation accepts printable ASCII policies: exact password length from 1 to 128,
+enabled character categories, minimum category counts, an allowed-symbol set,
+excluded characters, look-alike removal and an optional first-letter rule.
+Impossible rules are errors; generation never truncates a result or silently
+weakens a rule. PIN mode supports 4 to 12 digits, including leading zeroes, and
+warns that PINs need attempt limits. Arbitrary website regexes, Unicode rules,
+breach checks and automatic website-policy discovery are not implemented.
+
+Passphrases use the 2,048-entry English word list from `@scure/bip39` (MIT),
+with attribution and the license served at `/licenses/scure-bip39.txt`.
+The default is six words; controls support 3 to 12 words, a separator,
+capitalisation and a two-digit random suffix. They are not wallet recovery
+phrases. Generated strength uses the actual generation policy, not the legacy
+vault's character-class heuristic. For passwords, it reports a conservative
+min-entropy bound that accounts for required-category seeding and shuffling.
+Passphrase estimates count dictionary choices and any random suffix, with an
+ambiguity penalty for undelimited lowercase words. Formatting adds no entropy.
+The existing server/client vault scoring contract is unchanged.
+
+Values are hidden initially. Optional recent-value history is off by default,
+keeps at most four prior manually regenerated values in component memory and
+can be hidden or cleared. It never writes generated values to persistent
+storage or the API. Clipboard handling remains best effort and cannot erase OS
+clipboard history or guarantee clearing after the page closes.
+
+Deploy the rebuilt frontend and Worker together; do not copy the main app's old
+single-entry asset list. The deployment smoke check now validates both the
+generator's crawler document and its ordinary-visitor entry/security headers.
+
+Local verification covered 96 generator, legacy utility and Worker tests,
+15 crawler-rendering/smoke-validator tests, changed-source lint and a production
+build containing the final policy validation. A real Chrome session exercised
+mode changes, invalid policies, mocked clipboard success/failure, isolated
+resources, blocked connections and full-document navigation from the SPA.
+Rendered DOM snapshots passed spacing, overflow, reduced-motion, keyboard,
+target-size, mobile-base and enlarged-text responsive gates. Default, hover and
+focus contrast checks passed for dark/light and populated-history snapshots;
+axe reported no violations on those snapshots. Snapshot gates do not prove
+interactive behavior or every state. The intent gate recognized no controls,
+so its exit status is not evidence about the Clear history action.
+
+The existing theme uses JavaScript tokens, not the kit's JSON token schema.
+The design-kit self-test encountered existing failures and was stopped; no
+application quality score or complete accessibility certification is claimed.
+Native-device checks and the post-deployment smoke check remain required.
+
 #### Mobile performance measurement
 
 The route-splitting change defers auth, vault, profile and admin-layout modules

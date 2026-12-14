@@ -1,6 +1,13 @@
 const API_ORIGIN = "https://api.db-world.in";
 const SITE_ORIGIN = "https://db-world.in";
 
+export const GENERATOR_PATH = "/db-password-manager/generate-password";
+export const GENERATOR_CSP = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:", "font-src 'self'", "connect-src 'none'",
+  "base-uri 'none'", "form-action 'none'", "object-src 'none'",
+].join("; ");
+
 export const STATIC_SEO_PATHS = [
   "/privacy", "/terms", "/contact", "/db-password-manager/generate-password",
   ...["2048", "minesweeper", "connect-four", "snake", "memory-match", "tic-tac-toe"]
@@ -138,6 +145,10 @@ export default {
     const path = upstreamPath(request);
     if (path) return serveUpstream(request, env, path);
 
+    if (url.pathname === "/generator" || url.pathname === "/generator.html") {
+      return Response.redirect(new URL(GENERATOR_PATH, SITE_ORIGIN).href, 301);
+    }
+
     if (SEARCH_BOT.test(request.headers.get("user-agent") || "") &&
         STATIC_SEO_PATHS.includes(url.pathname)) {
       const assetUrl = new URL(`/__seo${url.pathname}`, url);
@@ -157,6 +168,26 @@ export default {
         status: asset.status,
         headers: asset.headers,
       }));
+    }
+
+    if (url.pathname === GENERATOR_PATH) {
+      const asset = await env.ASSETS.fetch(new Request(new URL("/generator", url), {
+        headers: { Accept: "text/html" },
+      }));
+      const html = await asset.text();
+      if (asset.status !== 200 || !html.includes('<meta name="dbworld-generator" content="isolated">')) {
+        console.error(`Missing isolated generator document (${asset.status})`);
+        return withSecurityHeaders(new Response("Password generator temporarily unavailable", {
+          status: 503, headers: { "Retry-After": "300", "X-Robots-Tag": "noindex" },
+        }));
+      }
+      const response = withSecurityHeaders(new Response(request.method === "HEAD" ? null : html, {
+        headers: asset.headers,
+      }));
+      response.headers.set("Content-Security-Policy", `${GENERATOR_CSP}; frame-ancestors 'none'`);
+      response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+      response.headers.set("Cache-Control", "no-store");
+      return response;
     }
 
     return withSecurityHeaders(await env.ASSETS.fetch(request));
