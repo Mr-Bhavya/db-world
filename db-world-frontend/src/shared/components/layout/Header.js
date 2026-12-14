@@ -432,7 +432,8 @@ const Header = () => {
 
   const shouldHideHeader =
     location.pathname.includes(Constants.DB_CINEMA_ROUTE) ||
-    location.pathname.startsWith(Constants.DB_ADMIN_BASE_ROUTE);
+    location.pathname.startsWith(Constants.DB_ADMIN_BASE_ROUTE) ||
+    location.pathname.startsWith(Constants.DB_IPO_ROUTE);
 
   /*
    * One way in, in one place, on every route.

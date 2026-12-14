@@ -1,12 +1,13 @@
 import { useNavigate } from 'react-router-dom';
 import { Box, Typography, Button, IconButton } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import { motion } from 'framer-motion';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import BookmarkAddedOutlinedIcon from '@mui/icons-material/BookmarkAddedOutlined';
 import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import { useT } from '@shared/theme';
-import { PAGE_SX } from '../ipoLayout';
+import { IPO_LIST_PAGE_SX } from '../ipoLayout';
 import Constants from '@shared/constants';
 import { useMyApplications } from '../hooks/useIpo';
 import MyIpoCard from '../components/MyIpoCard';
@@ -33,7 +34,20 @@ export default function MyIposPage() {
   const rows = data ?? [];
 
   return (
-    <Box sx={{ ...PAGE_SX, color: T.textPrimary }}>
+    <Box sx={{ ...IPO_LIST_PAGE_SX, color: T.textPrimary }}>
+      <Box
+        aria-hidden
+        sx={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+          zIndex: 6,
+          pointerEvents: 'none',
+          background: `linear-gradient(to bottom, ${T.bg}, ${alpha(T.bg, 0.64)})`,
+        }}
+      />
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, mb: 2 }}>
         <IconButton
           onClick={backToList}

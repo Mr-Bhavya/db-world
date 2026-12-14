@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, Button } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import { motion } from 'framer-motion';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import { useT } from '@shared/theme';
-import { PAGE_SX } from '../ipoLayout';
+import { IPO_LIST_PAGE_SX, IPO_PAGE_TOP } from '../ipoLayout';
 import { useIpos } from '../hooks/useIpo';
 import { formatIstTime, groupIposByStage, matchesIpoQuery } from '../utils/format';
 import IpoHero from '../components/IpoHero';
@@ -19,7 +20,7 @@ const SKELETON_COUNT = 8;
 
 /**
  * Sticky heading for one grouped section. Sticks to just under the fixed app bar so you always know
- * which stage the cards under your cursor belong to while scrolling a long list — the whole point of
+ * which stage the cards under your cursor belong to while scrolling a long list, the whole point of
  * grouping is lost if the label scrolls away from the cards it describes.
  */
 function SectionHeading({ label, count }) {
@@ -27,7 +28,7 @@ function SectionHeading({ label, count }) {
   return (
     <Box sx={{
       position: 'sticky',
-      top: { xs: 56, md: 64 },
+      top: IPO_PAGE_TOP,
       zIndex: 2,
       display: 'flex', alignItems: 'center', gap: 1,
       py: 1, mb: 1.25,
@@ -58,7 +59,7 @@ export default function IpoListPage() {
   const T = useT();
 
   // Filter/sort live in the URL query string (not local state) so that leaving for an IPO's
-  // detail page and coming back — via the detail page's history "back" — lands on the SAME
+  // detail page and coming back, via the detail page's history "back", lands on the SAME
   // filtered/sorted list, instead of resetting to defaults on remount. Also makes a filtered
   // view shareable/bookmarkable and survive a refresh. Absent params fall back to the defaults.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -102,12 +103,12 @@ export default function IpoListPage() {
   //
   // `min(100%, 300px)` rather than a bare `300px` is what keeps it safe at the small end: a
   // grid track's automatic minimum is the min-content size of its contents, so a long
-  // unbreakable string in a card could otherwise force the track — and the page — wider than a
+  // unbreakable string in a card could otherwise force the track, and the page, wider than a
   // 360px viewport. Clamping the minimum to the container width can never overflow it.
-  const gridTemplateColumns = 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))';
+  const gridTemplateColumns = 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))'; // ds-allow-hardcode
 
   // Only non-default values are written to the URL, so it stays clean (no `?type=mainboard&status=`
-  // noise) at the default view. `replace: true` — a filter tweak shouldn't push a history entry you
+  // noise) at the default view. `replace: true` means a filter tweak shouldn't push a history entry you
   // then have to "back" through.
   const handleFilterChange = ({ status: nextStatus, type: nextType, sort: nextSort }) => {
     const next = {};
@@ -118,7 +119,20 @@ export default function IpoListPage() {
   };
 
   return (
-    <Box sx={{ ...PAGE_SX, pb: 3, color: T.textPrimary }}>
+    <Box sx={{ ...IPO_LIST_PAGE_SX, pb: 3, color: T.textPrimary }}>
+      <Box
+        aria-hidden
+        sx={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))',
+          zIndex: 6,
+          pointerEvents: 'none',
+          background: `linear-gradient(to bottom, ${T.bg}, ${alpha(T.bg, 0.64)})`,
+        }}
+      />
       <IpoHero lastUpdated={lastUpdated} />
 
       <IpoFilterBar
@@ -170,7 +184,7 @@ export default function IpoListPage() {
             <Typography sx={{ fontSize: 13.5, color: T.textMuted, maxWidth: 340, lineHeight: 1.6 }}>
               {hasActiveFilter
                 ? 'No IPOs match these filters right now.'
-                : 'Nothing to show yet — check back soon.'}
+                : 'Nothing to show yet. Check back soon.'}
             </Typography>
             {hasActiveFilter && (
               <Button
@@ -209,7 +223,7 @@ export default function IpoListPage() {
         </Box>
       )}
 
-      {/* Below the grid, above the explainer blocks — in view only after the visitor
+      {/* Below the grid, above the explainer blocks, in view only after the visitor
           has actually read the list, which is where AdSense wants a display unit.
 
           `ready` is load-bearing, not decoration: this slot sits OUTSIDE the

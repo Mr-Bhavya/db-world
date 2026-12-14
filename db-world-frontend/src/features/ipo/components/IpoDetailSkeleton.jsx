@@ -1,6 +1,6 @@
 import { Box, Skeleton } from '@mui/material';
 import { useT } from '@shared/theme';
-import { PAGE_SX } from '../ipoLayout';
+import { IPO_DETAIL_PAGE_SX } from '../ipoLayout';
 
 
 /**
@@ -20,8 +20,8 @@ export default function IpoDetailSkeleton() {
   const block = { bgcolor: T.glassHover };
 
   return (
-    <Box sx={{ ...PAGE_SX }}>
-      {/* Back breadcrumb, above the card — same place the loaded page puts it. */}
+    <Box sx={{ ...IPO_DETAIL_PAGE_SX }}>
+      {/* Back breadcrumb, in normal flow before the hero. */}
       <Skeleton variant="text" width={104} height={22} sx={{ ...block, mb: 1.25 }} />
 
       {/* Hero */}

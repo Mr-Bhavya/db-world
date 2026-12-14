@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Chip, Typography } from '@mui/material';
+import { Box, LinearProgress, Typography } from '@mui/material';
 import ListAltOutlinedIcon from '@mui/icons-material/ListAltOutlined';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
@@ -51,6 +51,31 @@ function signedMeta(signal, T) {
     color: positive ? T.success : negative ? T.error : T.textMuted,
     Icon: positive ? TrendingUpIcon : negative ? TrendingDownIcon : TrendingFlatIcon,
   };
+}
+
+function aiVerdictMeta(view, T) {
+  switch (view) {
+    case 'APPLY':
+      return {
+        label: 'Apply', detail: 'Positive signals', color: T.success, bg: T.successBg,
+        Icon: TrendingUpIcon,
+      };
+    case 'CONSIDER':
+      return {
+        label: 'Consider', detail: 'Mixed signals', color: T.warning, bg: T.warningBg,
+        Icon: TrendingFlatIcon,
+      };
+    case 'WAIT':
+      return {
+        label: 'Avoid for now', detail: 'Not recommended yet', color: T.error, bg: T.errorBg,
+        Icon: TrendingDownIcon,
+      };
+    default:
+      return {
+        label: 'Insufficient data', detail: 'No recommendation', color: T.textMuted, bg: T.glassHover,
+        Icon: InfoOutlinedIcon,
+      };
+  }
 }
 
 /** The About section's Website fact renders as an external link rather than plain text —
@@ -170,7 +195,7 @@ function KpiGrid({ kpis }) {
   return (
     <Box sx={{
       display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 150px), 1fr))',
+      gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 150px), 1fr))', // ds-allow-hardcode
       gap: 2,
     }}>
       {kpis.map((kpi) => (
@@ -255,7 +280,7 @@ function ObjectsList({ objects }) {
  * long (Chittorgarh's company descriptions can run many paragraphs), shown in full when short so
  * the toggle never appears pointlessly. Line-clamped via `-webkit-line-clamp` while collapsed.
  */
-function AboutBlurb({ text, mb }) {
+function AboutBlurb({ text, mb, lines = 5 }) {
   const T = useT();
   const [open, setOpen] = useState(false);
   const isLong = text.length > 280;
@@ -264,7 +289,7 @@ function AboutBlurb({ text, mb }) {
       <Typography sx={{
         fontSize: 13, color: T.textMuted, lineHeight: 1.7,
         ...(isLong && !open
-          ? { display: '-webkit-box', WebkitLineClamp: 5, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
+          ? { display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
           : {}),
       }}>
         {text}
@@ -351,8 +376,6 @@ function LeadManagers({ managers }) {
   );
 }
 
-/** Green for the retail tranche, purple for HNI — mid-tone hexes that read on both themes. */
-const LOT_GROUP_COLOR = { retail: '#059669', hni: '#7c3aed' };
 const INT_FMT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 
 /** A range as one string, collapsing to a single value when both ends are the same (an SME lot can
@@ -390,7 +413,7 @@ const lotsText = (min, max) =>
  */
 function TrancheRow({ tranche }) {
   const T = useT();
-  const color = LOT_GROUP_COLOR[tranche.group];
+  const color = tranche.group === 'retail' ? T.success : T.teal;
   return (
     <Box sx={{
       position: 'relative', overflow: 'hidden', minWidth: 0,
@@ -483,12 +506,10 @@ export default function OverviewTab({ ipo, id }) {
   const kpis = (ipo.kpis ?? []).filter((kpi) => kpi.value != null && kpi.value !== '');
   const lotBreakdown = computeLotBreakdown(ipo.lotSize, ipo.priceMax, ipo.ipoType);
   const sectionIcon = (Icon) => <Icon sx={{ fontSize: 15, color: T.teal }} />;
-  const aiViews = {
-    APPLY: 'Apply',
-    CONSIDER: 'Consider',
-    WAIT: 'Wait / review more data',
-    NOT_ENOUGH_DATA: 'Not enough evidence',
-  };
+  const aiVerdict = aiVerdictMeta(ipo.aiView, T);
+  const aiConfidence = Number.isInteger(ipo.aiConfidenceScore)
+    ? Math.max(0, Math.min(100, ipo.aiConfidenceScore))
+    : null;
 
   // The offer: what it is, what it costs, who is selling, what the proceeds are for.
   const offerColumn = [
@@ -546,24 +567,61 @@ export default function OverviewTab({ ipo, id }) {
               refresh and is not currently search-indexable.
             </Typography>
           )}
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 1.5 }}>
-            <Chip
-              label={aiViews[ipo.aiView] ?? aiViews.NOT_ENOUGH_DATA}
-              size="small"
-              sx={{ color: T.teal, bgcolor: T.tealBg, fontWeight: 800 }}
-            />
-            {Number.isInteger(ipo.aiConfidenceScore) && (
-              <Chip
-                label={`Evidence confidence ${ipo.aiConfidenceScore}/100`}
-                size="small"
-                variant="outlined"
-              />
+          <Box sx={{
+            display: 'grid',
+            // The meter needs a measured minimum; below this the score label wraps.
+            gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) minmax(180px, 0.6fr)' }, // ds-allow-hardcode
+            alignItems: 'center',
+            gap: 1.5,
+            mb: 1.25,
+            p: 1.25,
+            borderRadius: 2.5,
+            bgcolor: aiVerdict.bg,
+            border: `1px solid ${aiVerdict.color}`,
+          }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+              <Box sx={{
+                width: 36, height: 36, flexShrink: 0, borderRadius: '50%',
+                display: 'grid', placeItems: 'center', color: aiVerdict.color,
+                bgcolor: T.bg,
+              }}>
+                <aiVerdict.Icon sx={{ fontSize: 20 }} />
+              </Box>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ color: aiVerdict.color, fontSize: 14, fontWeight: 900, lineHeight: 1.2 }}>
+                  {aiVerdict.label}
+                </Typography>
+                <Typography sx={{ color: T.textMuted, fontSize: 11, mt: 0.25 }}>
+                  {aiVerdict.detail}
+                </Typography>
+              </Box>
+            </Box>
+            {aiConfidence != null && (
+              <Box sx={{ minWidth: 0 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 0.6 }}>
+                  <Typography sx={{ color: T.textMuted, fontSize: 10.5, fontWeight: 700 }}>
+                    Evidence confidence
+                  </Typography>
+                  <Typography sx={{ color: aiVerdict.color, fontSize: 11, fontWeight: 900 }}>
+                    {aiConfidence}%
+                  </Typography>
+                </Box>
+                <LinearProgress
+                  variant="determinate"
+                  value={aiConfidence}
+                  aria-label={`Evidence confidence ${aiConfidence} percent`}
+                  sx={{
+                    height: 7,
+                    borderRadius: 999,
+                    bgcolor: T.glassHover,
+                    '& .MuiLinearProgress-bar': { bgcolor: aiVerdict.color, borderRadius: 999 },
+                  }}
+                />
+              </Box>
             )}
           </Box>
-          <Typography sx={{ color: T.textMuted, lineHeight: 1.75, whiteSpace: 'pre-line' }}>
-            {ipo.aiAnalysis}
-          </Typography>
-          <Typography sx={{ color: T.textFaint, fontSize: 11, lineHeight: 1.55, mt: 1.25 }}>
+          <AboutBlurb text={ipo.aiAnalysis} mb={1} lines={3} />
+          <Typography sx={{ color: T.textFaint, fontSize: 11, lineHeight: 1.55 }}>
             AI-assisted general information, not investment advice. GMP is unofficial and
             does not predict allotment or listing returns. Verify the RHP/DRHP and your
             own risk profile before applying.

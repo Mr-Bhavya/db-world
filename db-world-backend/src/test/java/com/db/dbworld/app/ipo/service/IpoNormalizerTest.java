@@ -122,8 +122,17 @@ class IpoNormalizerTest {
             // Abbreviation folding.
             "Sumax Engg Ltd, Sumax Engineering Limited",
             "Gujarat Intl Corp, Gujarat International Corporation",
+            // A legal suffix versus the issuer's bare trading name.
+            "Paptech Corp Ltd., Paptech IPO",
             // Several legal suffixes at once, plus stray punctuation and casing.
             "  G.V.Electricals   PVT. LTD.  , GV Electricals",
+            // Singular/plural wording in the source's issue title.
+            "Gujarat Victory Forging IPO, Gujarat Victory Forgings Limited",
+            // Repeated issue type decoration rather than a distinct IPO parenthetical.
+            "NDR InvIT Trust (NDR InvIT Trust InvIT), NDR InvIT Trust InvIT",
+            // Nested parenthetical plus a brand acronym; all three were live rows for OYO.
+            "Oravel Stays Ltd. (Oravel Stays (OYO) IPO), Oravel Stays Limited",
+            "Oravel Stays (OYO) IPO, Oravel Stays Limited",
     })
     void aliasKey_realWorldDuplicatePairs_collapseToOneKey(String feedSpelling, String ourSpelling) {
         assertThat(normalizer.aliasKey(feedSpelling))
