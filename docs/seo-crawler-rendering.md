@@ -122,6 +122,72 @@ reader must review the RHP/DRHP and personal risk profile independently.
 
 ## What to deploy
 
+### Indexing incident: 14 December 2026
+
+Search Console URL Inspection reported the homepage as **Excluded by 'noindex'
+tag**, with `indexingState: BLOCKED_BY_HTTP_HEADER` and a last crawl of
+10 December 2026. A live Googlebot GET reproduced `X-Robots-Tag: noindex, nofollow`
+even though the document had a correct homepage canonical and substantive HTML.
+A normal visitor GET did not receive that header.
+
+The same header was present on a direct GET to the API's
+`/api/seo/page/home` endpoint. The Worker had been forwarding the API origin's
+indexing restriction along with the rendered public document.
+
+The Worker now removes the origin `X-Robots-Tag` only from successful
+`/api/seo/**` responses and their 304 revalidations. The renderer's HTML robots
+meta remains authoritative, so ineligible cinema and IPO details still carry
+`noindex,follow`. Error, social-preview, sitemap and static-asset responses retain
+their original headers. Do not remove the API host's blanket restriction:
+API URLs are not the public canonical pages.
+
+Search Console web performance, using property-level aggregation:
+
+| Metric | 18 Oct to 14 Nov 2026 | 15 Nov to 12 Dec 2026 |
+|---|---:|---:|
+| Clicks | 3 | 6 |
+| Impressions | 693 | 619 |
+| Average position | 15.04 | 25.17 |
+| Homepage impressions (separate page-level query) | 434 | 134 |
+| Homepage average position (separate page-level query) | 7.41 | 10.43 |
+
+These figures show lower visibility, particularly for the homepage, but do not
+prove that every lost impression was caused by the header. Search Console still
+reported `/db-ipo` as indexed from an older October crawl; that historical result
+does not validate today's HTTP response. Sitemap submission had no reported
+errors, which also does not establish page indexability.
+
+#### Content priorities after the technical fix
+
+- The homepage's visible queries were mostly `db world` and `dbworld`. Preserve
+  clear branding and explain what each public app actually does.
+- IPO queries included company names, GMP, listing dates and DRHP searches.
+  Improve relevant existing issue pages with verified source links, dated facts
+  and original explanations where available. Do not claim live figures without
+  source freshness or invent investment recommendations.
+- Query impressions alone do not establish that a topic is trending. Compare
+  query/page performance over time before choosing new content; do not append
+  unrelated popular keywords or generate bulk filler.
+- Keep the existing substantive-content eligibility rules. This fix does not
+  make every catalogue or IPO record eligible for indexing.
+
+#### Required rollout and Google follow-up
+
+1. Deploy the changed Worker using the frontend workflow below. No backend
+   deployment is required for this header fix.
+2. Verify a fresh Googlebot GET of `/`, `/db-ipo` and `/db-cinema/browse`:
+   successful responses must not contain `X-Robots-Tag: noindex`.
+   Check any Cloudflare cache rules if an old response persists.
+3. Fetch an ineligible cinema or IPO detail as Googlebot and confirm its HTML
+   still includes `<meta name="robots" content="noindex,follow">`.
+4. In Search Console, inspect the homepage and use **Test live URL**, then
+   **Request indexing**. Repeat for affected public landing pages and use
+   **Validate fix** in the exclusion report when available. The read-only
+   Search Console tools cannot perform those actions.
+5. Monitor new crawl timestamps and compare equivalent 28-day periods after
+   recrawling. Deployment does not itself update Google's stored index status,
+   and neither indexing nor improved rankings is guaranteed.
+
 ### 1. Cloudflare Worker
 
 Production routing lives in `db-world-frontend/worker.js` and

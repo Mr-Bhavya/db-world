@@ -85,7 +85,15 @@ async function serveUpstream(request, env, path) {
       cf: { cacheTtl: path === "/sitemap.xml" ? 3600 : 300 },
     });
     if (upstream.ok || upstream.status < 500) {
-      return withSecurityHeaders(upstream);
+      const response = withSecurityHeaders(upstream);
+      if (
+        path.startsWith("/api/seo/") &&
+        (upstream.ok || upstream.status === 304)
+      ) {
+        // The API host is noindex; public pages use the renderer's per-page robots meta.
+        response.headers.delete("X-Robots-Tag");
+      }
+      return response;
     }
   } catch {
     // Preserve the normal static experience if the crawler renderer is unavailable.
