@@ -10,6 +10,8 @@ import {
 } from '@mui/icons-material';
 import { useT } from '@shared/theme';
 import usePageMeta from '@shared/hooks/usePageMeta';
+import EditorialSections from '@shared/content/EditorialSections';
+import { pageContent, pageMeta } from '@shared/content/siteContent';
 import CommonServices from '@shared/services/CommonServices';
 import {
   generatePassword, generatePassphrase, scorePassword,
@@ -75,7 +77,7 @@ const ColoredValue = ({ value, T }) => {
 };
 
 const GeneratePassword = () => {
-  usePageMeta('Password Generator');
+  usePageMeta(pageMeta('generator').title, { description: pageMeta('generator').description });
   useScrollTop();
 
   const T = useT();
@@ -151,8 +153,8 @@ const GeneratePassword = () => {
                 <VpnKeyRounded sx={{ fontSize: 23, color: T.teal }} />
               </Box>
               <Box>
-                <Typography sx={{ fontSize: 'clamp(1.15rem, 4.5vw, 1.4rem)', fontWeight: 900, color: T.textPrimary, lineHeight: 1.1 }}>
-                  Generator
+                <Typography component="h1" sx={{ fontSize: 'clamp(1.15rem, 4.5vw, 1.4rem)', fontWeight: 900, color: T.textPrimary, lineHeight: 1.1 }}>
+                  {pageContent('generator').h1}
                 </Typography>
                 <Typography sx={{ fontSize: '0.8rem', color: T.textMuted }}>
                   Cryptographically secure · unbiased
@@ -348,6 +350,7 @@ const GeneratePassword = () => {
             </AnimatePresence>
           </GlassPanel>
         </motion.div>
+        <EditorialSections page="generator" divider />
       </Container>
     </Box>
   );

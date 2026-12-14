@@ -5,6 +5,7 @@ import com.db.dbworld.app.cinema.catalog.repository.RecordRepository;
 import com.db.dbworld.app.cinema.enums.RecordType;
 import com.db.dbworld.app.cinema.enums.RecordVisibility;
 import com.db.dbworld.app.cinema.tmdb.entities.TmdbEntity;
+import com.db.dbworld.app.cinema.tmdb.genre.entity.GenreEntity;
 import com.db.dbworld.app.content.SiteContentService;
 import com.db.dbworld.app.ipo.entity.IpoListingEntity;
 import com.db.dbworld.app.ipo.repository.IpoListingRepository;
@@ -155,7 +156,7 @@ class SeoRenderControllerTest {
 
     @Test
     void catalogIndexOmitsDraftRecords() {
-        when(recordRepository.findAllWithTmdbAndTags()).thenReturn(List.of(
+        when(recordRepository.findAllWithTmdbAndGenres()).thenReturn(List.of(
                 record(1L, "Public One", RecordType.MOVIE, RecordVisibility.PUBLISHED, tmdb("Public One", "x")),
                 record(2L, "Hidden One", RecordType.MOVIE, RecordVisibility.DRAFT, tmdb("Hidden One", "x"))));
 
@@ -163,6 +164,92 @@ class SeoRenderControllerTest {
         String html = controller.catalogIndex(req).getBody();
 
         assertThat(html).contains("Public One").doesNotContain("Hidden One");
+    }
+
+    @Test
+    void genreLandingScopesRecordsAndCanonicalToTheSection() {
+        GenreEntity comedy = new GenreEntity();
+        comedy.setId(35L);
+        comedy.setName("Comedy");
+        TmdbEntity movie = tmdb("Comedy Film", "Public synopsis.");
+        movie.setGenres(List.of(comedy));
+        TmdbEntity series = tmdb("Comedy Series", "Public synopsis.");
+        series.setGenres(List.of(comedy));
+        TmdbEntity draft = tmdb("Secret Comedy", "Private synopsis.");
+        draft.setGenres(List.of(comedy));
+        when(recordRepository.findAllWithTmdbAndGenres()).thenReturn(List.of(
+                record(1L, "Comedy Film", RecordType.MOVIE, RecordVisibility.PUBLISHED, movie),
+                record(2L, "Comedy Series", RecordType.TV_SERIES, RecordVisibility.PUBLISHED, series),
+                record(3L, "Secret Comedy", RecordType.MOVIE, RecordVisibility.DRAFT, draft),
+                record(4L, "Other Film", RecordType.MOVIE, RecordVisibility.PUBLISHED,
+                        tmdb("Other Film", "Different genre."))));
+
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/seo/movies/genre/35");
+        var response = controller.catalogGenre(request, 35L);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getBody())
+                .contains("<h1>Comedy Movies</h1>")
+                .contains("href=\"https://db-world.in/db-cinema/movie/genre/35-comedy\"")
+                .contains("Comedy Film")
+                .contains("How the catalogue is organised")
+                .doesNotContain("Comedy Series", "Secret Comedy", "Other Film", "noindex");
+    }
+
+    @Test
+    void emptyGenreIs404RatherThanAnIndexablePlaceholder() {
+        when(recordRepository.findAllWithTmdbAndGenres()).thenReturn(List.of(
+                record(1L, "Hidden", RecordType.MOVIE, RecordVisibility.DRAFT, tmdb("Hidden", "Secret"))));
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/seo/browse/genre/999");
+
+        var response = controller.catalogGenre(request, 999L);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        assertThat(response.getBody()).doesNotContain("Hidden", "Secret");
+    }
+
+    @Test
+    void catalogLinksToGenresInItsOwnPublicSection() {
+        GenreEntity genre = new GenreEntity();
+        genre.setId(878L);
+        genre.setName("Sci-Fi & Fantasy");
+        TmdbEntity series = tmdb("Public Show", "Synopsis");
+        series.setGenres(List.of(genre));
+        when(recordRepository.findAllWithTmdbAndGenres()).thenReturn(List.of(
+                record(2L, "Public Show", RecordType.TV_SERIES, RecordVisibility.PUBLISHED, series)));
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/seo/series");
+
+        assertThat(controller.catalogIndex(request).getBody())
+                .contains("href=\"https://db-world.in/db-cinema/tv-shows/genre/878-sci-fi-fantasy\"")
+                .contains("Sci-Fi &amp; Fantasy")
+                .doesNotContain("/movie/genre/");
+    }
+
+    @Test
+    void genreRoutesAreMappedAndFilterBeforeTheTitleLimit() throws Exception {
+        GenreEntity genre = new GenreEntity();
+        genre.setId(35L);
+        genre.setName("Comedy");
+        TmdbEntity matching = tmdb("Matching Show", "Synopsis");
+        matching.setGenres(List.of(genre));
+        List<RecordEntity> records = new java.util.ArrayList<>();
+        for (long id = 1; id <= 200; id++) {
+            records.add(record(id, "Unrelated Show", RecordType.TV_SERIES, RecordVisibility.PUBLISHED,
+                    tmdb("Unrelated Show", "Another genre.")));
+        }
+        records.add(record(201L, "Matching Show", RecordType.TV_SERIES, RecordVisibility.PUBLISHED, matching));
+        when(recordRepository.findAllWithTmdbAndGenres()).thenReturn(records);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+
+        for (String section : List.of("browse", "series")) {
+            var result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/api/seo/" + section + "/genre/35")).andReturn().getResponse();
+            assertThat(result.getStatus()).isEqualTo(200);
+            assertThat(result.getContentAsString()).contains("Matching Show").doesNotContain("Unrelated Show");
+        }
+        var emptyMovieGenre = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/seo/movies/genre/35")).andReturn().getResponse();
+        assertThat(emptyMovieGenre.getStatus()).isEqualTo(404);
     }
 
     /* ===============================
@@ -220,6 +307,42 @@ class SeoRenderControllerTest {
     }
 
     @Test
+    void ipoDisplayDoesNotRepeatSuffixOrPublishUnknownPriceAsZero() {
+        IpoListingEntity ipo = new IpoListingEntity();
+        ipo.setId("lcc-projects");
+        ipo.setCompanyName("LCC Projects IPO IPO");
+        ipo.setPriceMin(java.math.BigDecimal.ZERO);
+        ipo.setPriceMax(new java.math.BigDecimal("-1"));
+        ipo.setGmp(java.math.BigDecimal.ZERO);
+        when(ipoListingRepository.findById(ipo.getId())).thenReturn(Optional.of(ipo));
+        when(ipoListingRepository.findAllLive()).thenReturn(List.of(ipo));
+
+        assertThat(controller.ipo(ipo.getId()).getBody())
+                .contains("<h1>LCC Projects IPO</h1>", "GMP: 0")
+                .doesNotContain("Price band:", "IPO IPO</h1>", "IPO IPO: dates");
+        assertThat(controller.ipoIndex().getBody())
+                .contains(">LCC Projects IPO</a>")
+                .doesNotContain("IPO IPO</a>");
+        assertThat(ipo.getCompanyName()).isEqualTo("LCC Projects IPO IPO");
+    }
+
+    @Test
+    void ipoPriceBandUsesOnlyPositiveKnownBoundsAndRejectsInvertedRanges() {
+        IpoListingEntity ipo = new IpoListingEntity();
+        ipo.setId("partial-price");
+        ipo.setCompanyName("Partial price");
+        ipo.setPriceMin(java.math.BigDecimal.ZERO);
+        ipo.setPriceMax(new java.math.BigDecimal("100"));
+        when(ipoListingRepository.findById(ipo.getId())).thenReturn(Optional.of(ipo));
+
+        assertThat(controller.ipo(ipo.getId()).getBody()).contains("Price band: Rs 100</li>");
+        ipo.setPriceMin(new java.math.BigDecimal("120"));
+        assertThat(controller.ipo(ipo.getId()).getBody()).doesNotContain("Price band:");
+        ipo.setPriceMin(new java.math.BigDecimal("90"));
+        assertThat(controller.ipo(ipo.getId()).getBody()).contains("Price band: Rs 90 to Rs 100");
+    }
+
+    @Test
     void changedIpoFactsMakePreviousAiAnalysisStaleAndNoindex() {
         IpoListingEntity ipo = new IpoListingEntity();
         ipo.setId("acme-industries");
@@ -239,6 +362,14 @@ class SeoRenderControllerTest {
     void missingIpoIs404() {
         when(ipoListingRepository.findById("nope")).thenReturn(Optional.empty());
         assertThat(controller.ipo("nope").getStatusCode().value()).isEqualTo(404);
+    }
+
+    @Test
+    void gamesHubLinksToTheIndividualSharedGuides() {
+        assertThat(controller.editorialPage("games").getBody())
+                .contains("<nav aria-label=\"Games\">")
+                .contains("href=\"https://db-world.in/db-games/snake\">Snake</a>")
+                .contains("href=\"https://db-world.in/db-games/memory-match\">Memory Match</a>");
     }
 
     @Test
@@ -304,7 +435,7 @@ class SeoRenderControllerTest {
 
     @Test
     void catalogIndexCarriesTheEditorialCopy() {
-        when(recordRepository.findAllWithTmdbAndTags()).thenReturn(List.of());
+        when(recordRepository.findAllWithTmdbAndGenres()).thenReturn(List.of());
 
         // Without this the browse page is a bare list of film titles — which is exactly
         // what Google assessed. The copy must come through even with an empty catalogue.

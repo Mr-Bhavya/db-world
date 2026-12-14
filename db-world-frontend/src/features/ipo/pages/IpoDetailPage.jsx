@@ -17,7 +17,8 @@ import {
 } from '../ipoLayout';
 import Constants from '@shared/constants';
 import { useIpo, useGmpHistory, useSubscriptionHistory } from '../hooks/useIpo';
-import { detailTabsFor } from '../utils/format';
+import { detailTabsFor, ipoHeading } from '../utils/format';
+import usePageMeta from '@shared/hooks/usePageMeta';
 import IpoDetailSkeleton from '../components/IpoDetailSkeleton';
 import IpoDetailHero from '../components/IpoDetailHero';
 import OverviewTab from '../components/OverviewTab';
@@ -99,6 +100,11 @@ export default function IpoDetailPage() {
   const tabPanelRef = useRef(null);
 
   const { data: ipo, isLoading, isError } = useIpo(id);
+  usePageMeta(ipo ? ipoHeading(ipo.companyName) : 'IPO', {
+    description: ipo
+      ? `${ipoHeading(ipo.companyName)}: dates, price band, lot size, GMP and subscription status.`
+      : undefined,
+  });
   const { data: gmpPoints = [], isLoading: gmpLoading } = useGmpHistory(id);
   const { data: subPoints = [], isLoading: subLoading } = useSubscriptionHistory(id);
 
@@ -114,8 +120,6 @@ export default function IpoDetailPage() {
 
   useEffect(() => {
     if (!ipo) return undefined;
-    const previousTitle = document.title;
-    document.title = `${ipo.companyName} IPO: DB World`;
     let robots = document.querySelector('meta[name="robots"]');
     if (!robots) {
       robots = document.createElement('meta');
@@ -124,7 +128,6 @@ export default function IpoDetailPage() {
     }
     robots.content = ipo.searchIndexEligible ? 'index,follow' : 'noindex,follow';
     return () => {
-      document.title = previousTitle;
       robots.remove();
     };
   }, [ipo]);

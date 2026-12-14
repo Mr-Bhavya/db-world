@@ -7,6 +7,7 @@ import com.db.dbworld.app.cinema.enums.RecordType;
 import com.db.dbworld.app.cinema.tmdb.credits.entity.CreditEntity;
 import com.db.dbworld.app.cinema.tmdb.entities.TmdbEntity;
 import com.db.dbworld.app.cinema.tmdb.enums.CreditType;
+import com.db.dbworld.app.cinema.tmdb.genre.entity.GenreEntity;
 import com.db.dbworld.app.content.SiteContent;
 import com.db.dbworld.app.content.SiteContentService;
 import com.db.dbworld.app.ipo.entity.IpoListingEntity;
@@ -29,6 +30,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /**
@@ -257,7 +259,7 @@ public class SeoRenderController {
         }
 
         String name = firstNonBlank(ipo.getCompanyName(), id);
-        String heading = name + " IPO";
+        String heading = ipoHeading(name);
         String canonical = publicBaseUrl + "/db-ipo/" + urlSafe(ipo.getId());
 
         StringBuilder body = new StringBuilder();
@@ -274,9 +276,7 @@ public class SeoRenderController {
         li(body, "Close date", ipo.getCloseDate());
         li(body, "Allotment date", ipo.getAllotmentDate());
         li(body, "Listing date", ipo.getListingDate());
-        if (ipo.getPriceMin() != null && ipo.getPriceMax() != null) {
-            li(body, "Price band", "Rs " + ipo.getPriceMin() + " to Rs " + ipo.getPriceMax());
-        }
+        li(body, "Price band", priceBand(ipo.getPriceMin(), ipo.getPriceMax()));
         li(body, "Lot size", ipo.getLotSize());
         li(body, "Issue size", ipo.getIssueSize());
         li(body, "GMP", ipo.getGmp());
@@ -298,8 +298,8 @@ public class SeoRenderController {
             }
         }
 
-        String description = "%s IPO — dates, price band, lot size, GMP and subscription status."
-                .formatted(name);
+        String description = "%s: dates, price band, lot size, GMP and subscription status."
+                .formatted(heading);
 
         String jsonLd = """
                 {"@context":"https://schema.org","@type":"Corporation","name":"%s","url":"%s"}"""
@@ -325,26 +325,71 @@ public class SeoRenderController {
     @GetMapping(value = {"/browse", "/movies", "/series"}, produces = MediaType.TEXT_HTML_VALUE)
     @Transactional(readOnly = true)
     public ResponseEntity<String> catalogIndex(HttpServletRequest request) {
+        return catalog(request, null);
+    }
 
+    @GetMapping(value = {"/browse/genre/{id}", "/movies/genre/{id}", "/series/genre/{id}"},
+            produces = MediaType.TEXT_HTML_VALUE)
+    @Transactional(readOnly = true)
+    public ResponseEntity<String> catalogGenre(HttpServletRequest request, @PathVariable Long id) {
+        return catalog(request, id);
+    }
+
+    private ResponseEntity<String> catalog(HttpServletRequest request, Long genreId) {
         String path = request.getRequestURI();
-        RecordType filter = path.endsWith("/movies") ? RecordType.MOVIE
-                : path.endsWith("/series") ? RecordType.TV_SERIES
+        RecordType filter = path.contains("/movies") ? RecordType.MOVIE
+                : path.contains("/series") ? RecordType.TV_SERIES
                 : null;
 
-        String heading = filter == RecordType.MOVIE ? "Movies"
+        String sectionLabel = filter == RecordType.MOVIE ? "Movies"
                 : filter == RecordType.TV_SERIES ? "TV Shows"
                 : "Browse";
-        String canonical = publicBaseUrl + "/db-cinema/"
+        String sectionUrl = publicBaseUrl + "/db-cinema/"
                 + (filter == RecordType.MOVIE ? "movie" : filter == RecordType.TV_SERIES ? "tv-shows" : "browse");
 
-        List<RecordEntity> records = recordRepository.findAllWithTmdbAndTags().stream()
+        List<RecordEntity> inSection = recordRepository.findAllWithTmdbAndGenres().stream()
                 .filter(r -> r.getVisibility() != null && r.getVisibility().isPublic())
                 .filter(r -> filter == null || r.getType() == filter)
+                .toList();
+
+        Map<Long, String> genres = new TreeMap<>();
+        for (RecordEntity record : inSection) {
+            if (record.getTmdb() == null || record.getTmdb().getGenres() == null) continue;
+            for (GenreEntity genre : record.getTmdb().getGenres()) {
+                if (genre != null && genre.getId() != null) {
+                    genres.putIfAbsent(genre.getId(), genre.getName());
+                }
+            }
+        }
+        if (genreId != null && !genres.containsKey(genreId)) {
+            return ResponseEntity.status(404)
+                    .contentType(MediaType.TEXT_HTML)
+                    .body(page("Not found", "That genre is not available.", null,
+                            "<p>That genre is not available.</p>", null));
+        }
+
+        String genreName = genreId == null ? "" : firstNonBlank(genres.get(genreId), "Genre " + genreId);
+        String heading = genreId == null ? sectionLabel + " on DB World"
+                : genreName + (filter == null ? "" : " " + sectionLabel);
+        String canonical = genreId == null ? sectionUrl : genreUrl(sectionUrl, genreId, genres.get(genreId));
+
+        List<RecordEntity> records = inSection.stream()
+                .filter(r -> genreId == null || (r.getTmdb() != null && r.getTmdb().getGenres() != null
+                        && r.getTmdb().getGenres().stream()
+                        .anyMatch(g -> g != null && genreId.equals(g.getId()))))
                 .limit(INDEX_LIMIT)
                 .toList();
 
         StringBuilder body = new StringBuilder();
-        body.append("<h1>").append(esc(heading)).append(" on DB World</h1>\n<ul>\n");
+        body.append("<h1>").append(esc(heading)).append("</h1>\n");
+        if (!genres.isEmpty()) {
+            body.append("<nav aria-label=\"Genres\"><ul>\n");
+            genres.forEach((id, name) -> body.append("<li><a href=\"")
+                    .append(esc(genreUrl(sectionUrl, id, name))).append("\">")
+                    .append(esc(firstNonBlank(name, "Genre " + id))).append("</a></li>\n"));
+            body.append("</ul></nav>\n");
+        }
+        body.append("<ul>\n");
         for (RecordEntity r : records) {
             String t = firstNonBlank(r.getTmdb() != null ? r.getTmdb().getTitle() : null, r.getName(), "Untitled");
             String y = extractYear(r.getTmdb() != null ? r.getTmdb().getPrimaryDate() : null);
@@ -359,9 +404,15 @@ public class SeoRenderController {
         // it was when Google assessed it as low value content.
         body.append(siteContent.editorialHtml("cinema"));
 
-        return html(page(heading + " on DB World",
-                "Browse " + heading.toLowerCase() + " available on DB World.",
+        return html(page(heading,
+                "Browse " + (genreId == null ? sectionLabel : heading).toLowerCase()
+                        + " available on DB World.",
                 canonical, body.toString(), null));
+    }
+
+    private String genreUrl(String sectionUrl, Long id, String name) {
+        String slug = slugify(name);
+        return sectionUrl + "/genre/" + id + (slug.isEmpty() ? "" : "-" + slug);
     }
 
     @GetMapping(value = "/ipo", produces = MediaType.TEXT_HTML_VALUE)
@@ -379,8 +430,8 @@ public class SeoRenderController {
                 .limit(INDEX_LIMIT)
                 .forEach(i -> body.append("  <li><a href=\"")
                         .append(esc(publicBaseUrl + "/db-ipo/" + urlSafe(i.getId())))
-                        .append("\">").append(esc(firstNonBlank(i.getCompanyName(), i.getId())))
-                        .append(" IPO</a></li>\n"));
+                        .append("\">").append(esc(ipoHeading(firstNonBlank(i.getCompanyName(), i.getId()))))
+                        .append("</a></li>\n"));
 
         body.append("</ul>\n");
 
@@ -441,6 +492,15 @@ public class SeoRenderController {
 
         String body = "<h1>" + esc(firstNonBlank(content.h1(), content.title())) + "</h1>\n"
                 + siteContent.editorialHtml(key);
+        if ("games".equals(key)) {
+            body += "<nav aria-label=\"Games\"><ul>\n"
+                    + content.sectionsOrEmpty().stream()
+                        .filter(section -> notBlank(section.id()))
+                        .map(section -> "<li><a href=\"" + esc(publicBaseUrl + "/db-games/" + urlSafe(section.id()))
+                                + "\">" + esc(section.heading()) + "</a></li>\n")
+                        .collect(java.util.stream.Collectors.joining())
+                    + "</ul></nav>\n";
+        }
 
         return html(document(
                 firstNonBlank(content.title(), content.h1()),
@@ -472,6 +532,21 @@ public class SeoRenderController {
     /* ===============================
        HELPERS
        =============================== */
+
+    private static String ipoHeading(String name) {
+        return (name.trim().replaceFirst("(?i)(?:^|\\s)IPO(?:\\s+IPO)*$", "").trim() + " IPO").trim();
+    }
+
+    private static String priceBand(java.math.BigDecimal min, java.math.BigDecimal max) {
+        var lower = min != null && min.signum() > 0 ? min : null;
+        var upper = max != null && max.signum() > 0 ? max : null;
+        if (lower == null && upper == null) return null;
+        if (lower != null && upper != null) {
+            if (lower.compareTo(upper) > 0) return null;
+            if (lower.compareTo(upper) != 0) return "Rs " + lower + " to Rs " + upper;
+        }
+        return "Rs " + (lower != null ? lower : upper);
+    }
 
     private ResponseEntity<String> html(String body) {
         return ResponseEntity.ok()

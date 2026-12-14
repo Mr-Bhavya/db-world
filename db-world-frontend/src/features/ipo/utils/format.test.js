@@ -6,7 +6,37 @@ import {
   orderSubscriptionCategories, computeLotBreakdown,
   formatAmount, minInvestment, biddingProgressPct, detailFigures, detailTabsFor,
   isOpeningToday, isClosingToday, groupIposByStage,
+  formatPriceBand, formatCurrency, ipoHeading,
 } from './format';
+
+describe('IPO public display', () => {
+  it('uses one IPO suffix without changing the source company name', () => {
+    expect(ipoHeading('LCC Projects')).toBe('LCC Projects IPO');
+    expect(ipoHeading(' LCC Projects IPO ')).toBe('LCC Projects IPO');
+    expect(ipoHeading('LCC Projects ipo IPO')).toBe('LCC Projects IPO');
+    expect(ipoHeading('IPO')).toBe('IPO');
+  });
+
+  it('hides unknown or invalid offer prices but retains real zero GMP', () => {
+    for (const value of [null, 0, -5, NaN, Infinity, 'unknown']) {
+      expect(formatPriceBand(value, value)).toBeNull();
+      expect(detailFigures({ status: 'upcoming', priceMin: value, priceMax: value }))
+        .not.toContain('priceBand');
+      expect(minInvestment(10, value)).toBeNull();
+      expect(expectedListingPrice(value, 0)).toBeNull();
+    }
+    expect(formatCurrency(0)).toBe('₹0');
+    expect(expectedListingPrice(100, 0)).toEqual({ price: 100, gainPct: 0 });
+  });
+
+  it('formats known bounds and rejects an inverted band', () => {
+    expect(formatPriceBand(0, 100)).toBe('₹100');
+    expect(formatPriceBand(100, null)).toBe('₹100');
+    expect(formatPriceBand('100', 100)).toBe('₹100');
+    expect(formatPriceBand(1000, 1200)).toBe('₹1,000 - ₹1,200');
+    expect(formatPriceBand(1200, 1000)).toBeNull();
+  });
+});
 
 /** Fixed "today" so day-math is deterministic regardless of when the suite runs. */
 const TODAY = '2026-07-24T09:00:00';

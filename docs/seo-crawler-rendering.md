@@ -6,9 +6,9 @@
 request receives `index.html` plus JavaScript; the browser builds the page. Search
 engines need the same public content before that JavaScript runs.
 
-So "the pages are public now" is necessary but not sufficient. Without this layer,
-nothing gets indexed, no visitors arrive from search, and the ad units never earn
-anything regardless of how they are placed.
+Making a page public is necessary but not sufficient. JavaScript-capable search
+engines may render the application, but an empty initial document makes content
+discovery more fragile and leaves other crawlers without the page's useful copy.
 
 ## The approach
 
@@ -24,9 +24,9 @@ and it is deliberately kept distinct from cloaking:
 **If the SPA stops showing something, stop emitting it here too.** That rule is what
 keeps this on the right side of the line.
 
-### Why not build-time prerendering
+### Live data versus build-time prerendering
 
-It was the first instinct and it is the wrong fit here:
+Build-time prerendering is the wrong fit for the changing catalogue and IPO data:
 
 - The catalog gains records between deploys, and IPO data moves several times a day —
   baked HTML would ship stale, which is fatal for pages whose value is freshness.
@@ -36,6 +36,11 @@ It was the first instinct and it is the wrong fit here:
 
 The social-preview plumbing already existed and already worked, so extending that
 pattern was both cheaper and more correct.
+
+Static pages use a different path: the frontend build renders legal pages from
+their existing React components, and game/generator guidance from the same
+editorial components the visitor reads. This needs no headless browser during
+deployment and does not freeze changing market or catalogue data.
 
 ### Why a separate controller from `SocialPreviewController`
 
@@ -60,6 +65,7 @@ test ever fails, indexing is silently broken.
 | `/api/seo/record/{type}/{id}` | Record detail — heading, facts, synopsis, genres, cast, `Movie`/`TVSeries` JSON-LD |
 | `/api/seo/ipo/{id}` | IPO detail — status, dates, price band, lot size, GMP, registrar, about |
 | `/api/seo/browse`, `/movies`, `/series` | Link hubs listing up to 200 titles |
+| `/api/seo/browse/genre/{id}`, `/movies/genre/{id}`, `/series/genre/{id}` | Genre-filtered public titles and section-specific canonical URLs |
 | `/api/seo/ipo` | Link hub listing IPOs |
 
 The hubs matter as much as the detail pages: the sitemap tells Google the URLs exist,
@@ -67,6 +73,139 @@ but following links is how ranking signal actually reaches a detail page.
 
 `DRAFT` records return **404**, never a generic placeholder — telling Google an
 unpublished id is a real URL gets it indexed as soft-404 filler.
+
+### Genre rendering and automated checks
+
+The 14 December 2026 follow-up audit found that sitemap-listed genre URLs still
+returned the generic SPA shell to Googlebot. The Worker now routes all three
+cinema genre sections to the backend renderer. The renderer filters by public
+visibility, section and genre **before** limiting the title list. It builds
+canonicals from the stored genre name, includes the existing shared cinema
+editorial copy, links to the section's public genres, and returns 404 for an
+unknown or empty genre. Genres are fetched with the records to avoid a lazy-load
+query per title.
+
+Deploy **backend and frontend together** for this change. Deploying only the
+Worker before the backend endpoint exists will give crawlers 404 responses.
+The deployment workflow already waits for the selected backend deployment.
+
+Run the read-only post-deployment check from the repository root with Node 22:
+
+```powershell
+node scripts\ci\check-seo.mjs
+```
+
+It verifies sitemap XML and inclusion of the public landing pages, individual
+games, password generator and legal pages, then
+fetches those pages plus the first sitemap genre in each populated cinema
+section as Googlebot. It fails on non-200 responses, restrictive robots headers
+or meta, missing/mismatched canonicals, missing metadata/headings or empty SPA
+shells. It follows no redirects and has a timeout per request.
+
+CI runs the Worker, source-based prerender and smoke-check tests plus the
+renderer/sitemap tests.
+Frontend deployment also runs the smoke check against the live public site.
+A failed smoke check marks the deployment job failed; it does not undo a Worker
+deployment that has already completed.
+
+This is representative initial-HTML validation, not a full-site crawl, rendered
+browser test, performance assessment or guarantee of indexing. It does not submit
+indexing requests or start Search Console's Validate fix.
+
+#### Static public-page coverage
+
+The follow-up audit found ten other initial-HTML gaps: the six individual games,
+the public password generator, and privacy/terms/contact. The frontend build now
+writes these documents under `dist/__seo`, with their original public URL as the
+canonical. The Worker serves them to search crawlers using an explicit public
+route allowlist. Ordinary visitors still receive the interactive application.
+
+- Legal prose is rendered directly from the existing components; no second copy
+  of the policy or terms is maintained. Their existing update dates are retained.
+- Each game shows its corresponding shared strategy section below the board.
+  The games hub links to the individual pages, and the static guides link back.
+- The generator has browser-local generation, password/passphrase and clipboard
+  guidance shared between its visible page and initial HTML. No generated value,
+  clipboard data, score history or authenticated content enters the documents.
+- A missing prerender produces a logged 503 with `Retry-After`, rather than a
+  successful, indexable empty SPA shell.
+- The prerender regression test checks every allowed route's heading, metadata,
+  canonical and indexing directives without browser storage.
+
+Combined with the genre routing, this covers the route patterns found in the
+176-URL sitemap sample. It is not evidence that all those pages are indexed.
+The expanded production smoke check must pass **after deploying** this batch.
+No content eligibility rules or bulk AI generation were changed.
+
+A final read-only sample matched all 177 current sitemap paths against the local
+Worker's dynamic/static routing. All ten actual built static documents were also
+fetched through the Worker code using the local preview asset server and passed
+the HTML/indexability validator. This does not test Cloudflare's deployed asset
+binding or Google's stored index state.
+
+#### IPO display corrections
+
+Browser titles, crawler headings/descriptions and IPO hub links no longer append
+another `IPO` to an existing trailing suffix. Stored company names, match keys,
+deduplication and record IDs remain unchanged.
+
+Nonpositive or invalid offer prices are treated as unknown instead of displaying
+a zero price band. Known positive partial bounds remain visible, inverted ranges
+are omitted, and derived figures use a valid positive offer price. Zero GMP is
+still a real reading and is not hidden.
+
+#### Mobile performance measurement
+
+The route-splitting change defers auth, vault, profile and admin-layout modules
+until their routes are used, using the existing Suspense and authorization
+boundaries. It does not change who can access those screens.
+
+The production build's initial app chunk changed from 1,005.20 kB
+(302.69 kB gzip) to approximately 737.45 kB (226.94 kB gzip).
+The shared MUI/vendor chunks still load initially; this is not the total page
+weight or a claim that the performance work is finished.
+
+A diagnostic mobile-browser run used a 390 by 844 viewport, four-times CPU
+throttling, 150 ms latency and 200,000 bytes/second download throughput. The
+observed homepage LCP was 13,836 ms before and 8,836 ms after route splitting.
+These are individual local-preview samples, not a Lighthouse score, a controlled
+statistical comparison or field Core Web Vitals. Local preview serves
+uncompressed assets, API requests encounter the API's localhost CORS restriction,
+and third-party ad execution can vary. Do not predict production timings from
+these samples. INP and a field Core Web Vitals assessment remain unverified.
+
+After deployment, measure the real public mobile pages again, check Search
+Console's field data when sufficient samples exist, and review the remaining
+shared JavaScript and ad-loading cost before further optimization.
+
+#### Local verification and limits
+
+- Production frontend build and changed-source ESLint passed.
+- Focused backend rendering/sitemap tests: 46 passed.
+- Worker, IPO formatting and existing route-constant tests: 215 passed.
+- Source-based prerender tests: 11 passed; smoke-validator tests: 3 passed.
+- Release workflow checker: 172 gate cases passed.
+- A fresh Chrome session exercised generator mode changes, keyboard length and
+  character-option changes, regeneration/history, all six visible game guides,
+  2048 arrow-key play, legal navigation and lazy-loaded login. Generator layouts
+  were checked at 320, 390 and 1280 widths; the game pages at 390. Mobile
+  screenshots were inspected. These functional checks blocked third-party ad
+  requests and did not read or write the clipboard.
+- The final static documents passed the sampled contrast/state, axe, responsive
+  text-scaling, keyboard, mobile-base, target-size and strict style gates. These
+  documents contain guidance/navigation, not interactive game boards or password
+  generation controls. The intent gate measured no intent-bearing controls, so
+  its result is not evidence about destructive actions elsewhere.
+- The complete application is **not** certified accessibility/design-green.
+  Existing source-gate findings include the shared editorial component's
+  hardcoded grid minimum and typographic dashes in old game-shell comments.
+  The application uses JavaScript theme tokens rather than the kit's DTCG JSON
+  schema, so validating the kit's sample token files would not validate this
+  application. File-based audits of captured interactive HTML did not complete
+  because of resource-loading timeouts; the real-browser functional checks are
+  separate evidence, not a substitute for a full accessibility audit. The kit
+  self-test also reported failures and was stopped before completion; no
+  application quality score is claimed.
 
 ## Which cinema pages should be indexed?
 
@@ -180,10 +319,10 @@ errors, which also does not establish page indexability.
    Check any Cloudflare cache rules if an old response persists.
 3. Fetch an ineligible cinema or IPO detail as Googlebot and confirm its HTML
    still includes `<meta name="robots" content="noindex,follow">`.
-4. In Search Console, inspect the homepage and use **Test live URL**, then
-   **Request indexing**. Repeat for affected public landing pages and use
-   **Validate fix** in the exclusion report when available. The read-only
-   Search Console tools cannot perform those actions.
+4. In Search Console, inspect affected public pages with **Test live URL** and,
+   where needed, **Request indexing**. These are manual actions, not something
+   the read-only smoke check submits. For this incident, leave **Validate fix**
+   untouched; intentional detail-page exclusions must remain.
 5. Monitor new crawl timestamps and compare equivalent 28-day periods after
    recrawling. Deployment does not itself update Google's stored index status,
    and neither indexing nor improved rankings is guaranteed.
@@ -196,6 +335,7 @@ Production routing lives in `db-world-frontend/worker.js` and
 - canonical `www` and legacy-prefix 301 redirects;
 - live `/sitemap.xml` proxying;
 - search-engine routing to `/api/seo/**`;
+- source-based static prerenders for the allowlisted games, generator and legal pages;
 - social-preview routing to `/api/social/**`;
 - static assets and SPA fallback;
 - Android App Links verification from `public/.well-known/assetlinks.json`.

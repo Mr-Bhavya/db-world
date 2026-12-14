@@ -19,10 +19,23 @@ export const formatIstTime = (isoInstant) => {
 export const formatCurrency = (n) =>
   (n == null ? null : `₹${Number(n).toLocaleString('en-IN')}`);
 
+export const ipoHeading = (companyName) =>
+  `${(companyName ?? '').trim().replace(/(?:^|\s)IPO(?:\s+IPO)*$/i, '').trim()} IPO`.trim();
+
+const offerPrice = (value) => {
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 ? price : null;
+};
+
 export const formatPriceBand = (min, max) => {
-  if (min == null && max == null) return null;
-  if (min != null && max != null) return min === max ? formatCurrency(min) : `₹${min}–₹${max}`;
-  return formatCurrency(min ?? max);
+  const lower = offerPrice(min);
+  const upper = offerPrice(max);
+  if (lower == null && upper == null) return null;
+  if (lower != null && upper != null) {
+    if (lower > upper) return null;
+    return lower === upper ? formatCurrency(lower) : `${formatCurrency(lower)} - ${formatCurrency(upper)}`;
+  }
+  return formatCurrency(lower ?? upper);
 };
 
 export const formatPct = (n) =>
@@ -486,7 +499,7 @@ export const expectedListingPrice = (priceMax, latestGmp) => {
   if (priceMax == null || latestGmp == null) return null;
   const band = Number(priceMax);
   const gmp = Number(latestGmp);
-  if (band === 0) return null;
+  if (offerPrice(priceMax) == null || !Number.isFinite(gmp)) return null;
   return { price: band + gmp, gainPct: (gmp / band) * 100 };
 };
 
@@ -551,7 +564,7 @@ export const formatAmount = (n) =>
 export const minInvestment = (lotSize, priceMax) => {
   const lot = Number(lotSize);
   const price = Number(priceMax);
-  if (!lot || !price || lot <= 0 || price <= 0) return null;
+  if (!Number.isFinite(lot) || lot <= 0 || offerPrice(priceMax) == null) return null;
   return lot * price;
 };
 
@@ -583,7 +596,7 @@ const DETAIL_FIGURE_HAS = {
   subscription: (i) => i.subTotal != null,
   listingGain: (i) => i.listingGainPct != null,
   listingPrice: (i) => i.listingPrice != null,
-  priceBand: (i) => i.priceMin != null || i.priceMax != null,
+  priceBand: (i) => formatPriceBand(i.priceMin, i.priceMax) != null,
   minInvestment: (i) => minInvestment(i.lotSize, i.priceMax) != null,
   issueSize: (i) => !!i.issueSize,
 };

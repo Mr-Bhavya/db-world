@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 import fs from 'node:fs'
 import os from 'node:os'
+import prerenderSeoPlugin from './scripts/prerender-seo.mjs'
 
 const localMediaPlugin = (files) => ({
   name: 'dbworld-local-player-media',
@@ -55,7 +56,7 @@ export default defineConfig(({ mode }) => {
     || path.join(os.homedir(), 'Downloads', 'db', 'sample-web.mp4')
 
   return {
-    plugins: [react(), localMediaPlugin({
+    plugins: [react(), prerenderSeoPlugin(), localMediaPlugin({
       '/__local-player-media/sample.mkv': { filePath: localPlayerMedia, contentType: 'video/x-matroska' },
       '/__local-player-media/sample.mp4': { filePath: localWebMedia, contentType: 'video/mp4' },
     })],

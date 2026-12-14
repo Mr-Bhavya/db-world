@@ -6,7 +6,8 @@ const ThemeTokensContext = createContext(null);
 
 function makeProvider(storageKey, defaultMode) {
   return function ThemeProvider({ children }) {
-    const [mode, setMode] = useState(() => localStorage.getItem(storageKey) || defaultMode);
+    const [mode, setMode] = useState(() =>
+      typeof window === 'undefined' ? defaultMode : localStorage.getItem(storageKey) || defaultMode);
 
     const toggleMode = useCallback(() => {
       setMode(prev => {

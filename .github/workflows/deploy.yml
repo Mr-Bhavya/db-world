@@ -141,6 +141,9 @@ jobs:
           FRONTEND_ENV_PRODUCTION: ${{ secrets.FRONTEND_ENV_PRODUCTION }}
         run: |
           npm ci --no-audit --no-fund
+          npm test -- --run worker.test.js src/features/ipo/utils/format.test.js
+          node --test scripts/prerender-seo.node-test.mjs
+          node --test ../scripts/ci/check-seo.test.mjs
           # No silent fallback to `npm run build`. That path compiles fine with no
           # env at all, so every VITE_* inlines as undefined and the deploy looks
           # healthy while features quietly do nothing.
@@ -291,7 +294,11 @@ jobs:
           sparse-checkout: |
             db-world-frontend/wrangler.jsonc
             db-world-frontend/worker.js
+            scripts/ci/check-seo.mjs
           sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
@@ -311,6 +318,8 @@ jobs:
           # Tags the Cloudflare version with the commit, so `wrangler deployments list`
           # shows exactly what is live.
           command: deploy --message "${{ needs.resolve-source.outputs.revision }}"
+      - name: Verify public SEO responses
+        run: node scripts/ci/check-seo.mjs
 
   # ── Android: compile in parallel; publishing below waits for deployments ──
   android-build:

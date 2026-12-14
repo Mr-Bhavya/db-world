@@ -1,7 +1,14 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Box, Container, Divider, Typography } from '@mui/material';
 
-import { useT } from '@shared/theme/ThemeContext';
+import { useThemeMode } from '@shared/theme/ThemeContext';
+import usePageMeta from '@shared/hooks/usePageMeta';
+
+export const LEGAL_DESCRIPTIONS = {
+  'Privacy Policy': 'How DB World collects, uses and protects data on the website and Android app.',
+  'Terms of Service': 'The terms for using DB World, including accounts, acceptable use and service availability.',
+  Contact: 'Contact DB World support about bugs, account access, copyright concerns or privacy requests.',
+};
 
 /**
  * Shared shell for the legal / informational pages (privacy, terms, contact).
@@ -13,13 +20,9 @@ import { useT } from '@shared/theme/ThemeContext';
  * whether an animated panel is content.
  */
 export default function LegalPage({ title, updated, children }) {
-  const T = useT();
+  const { T, mode } = useThemeMode();
 
-  useEffect(() => {
-    const previous = document.title;
-    document.title = `${title} — DB World`;
-    return () => { document.title = previous; };
-  }, [title]);
+  usePageMeta(title, { description: LEGAL_DESCRIPTIONS[title] });
 
   return (
     <Box sx={{
@@ -59,8 +62,10 @@ export default function LegalPage({ title, updated, children }) {
           '& p': { margin: '0 0 1rem' },
           '& ul': { margin: '0 0 1rem', paddingLeft: '1.25rem' },
           '& li': { margin: '0 0 0.5rem' },
-          '& a': { color: T.teal, textDecoration: 'none' },
-          '& a:hover': { textDecoration: 'underline' },
+          '& a:not(.MuiButton-root)': {
+            color: mode === 'light' ? T.actionPrimary : T.teal,
+            textDecoration: 'underline',
+          },
           '& strong': { color: T.text, fontWeight: 700 },
         }}>
           {children}

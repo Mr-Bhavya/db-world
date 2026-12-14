@@ -4,21 +4,9 @@ import Footer from '@shared/components/layout/Footer';
 import { ThemeTokensProvider, useThemeMode } from '@shared/theme';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import ScrollMemory from "./ScrollMemory";
-import Login from '@features/auth/Login';
-import LogOut from '@features/auth/LogOut';
-import Registration from '@features/users/registration';
-import ResetPassword from '@features/auth/ResetPassword';
-import VerifyEmail from '@features/auth/VerifyEmail';
 import Home from '@shared/components/layout/home/Home';
 import ErrorPage from '@shared/components/layout/ErrorPage';
-import PasswordManagment from '@features/password-manager/PasswordManagement';
-import GeneratePassword from '@features/password-manager/GeneratePassword';
-import AddPassword from '@features/password-manager/AddPassword';
 import Constants from '@shared/constants';
-import ViewPassword from '@features/password-manager/ViewPassword';
-import VaultTrash from '@features/password-manager/VaultTrash';
-import Profile from '@features/users/Profile';
-import EditProfile from '@features/users/EditProfile';
 import { AuthProvider } from '@features/auth/context/Authentication';
 import PrivateRoute from '@features/auth/PrivateRoute';
 import BackButtonHandler from '@platform/android/BackButtonHandler.js';
@@ -59,12 +47,24 @@ const queryClient = new QueryClient({
 });
 
 // Admin layout + pages
-import AdminLayout from '@features/admin/layout/AdminLayout.jsx';
+const AdminLayout = lazy(() => import('@features/admin/layout/AdminLayout.jsx'));
 // Admin module route components come from the single registry (auto-wires
 // sidebar + dashboard + router). Add a module there, not here.
 import { routedAdminModules } from '@features/admin/adminModules';
 
 // Lazy load heavy components for better performance
+const Login             = lazy(() => import('@features/auth/Login'));
+const LogOut            = lazy(() => import('@features/auth/LogOut'));
+const Registration      = lazy(() => import('@features/users/registration'));
+const ResetPassword     = lazy(() => import('@features/auth/ResetPassword'));
+const VerifyEmail       = lazy(() => import('@features/auth/VerifyEmail'));
+const PasswordManagment = lazy(() => import('@features/password-manager/PasswordManagement'));
+const GeneratePassword  = lazy(() => import('@features/password-manager/GeneratePassword'));
+const AddPassword       = lazy(() => import('@features/password-manager/AddPassword'));
+const ViewPassword      = lazy(() => import('@features/password-manager/ViewPassword'));
+const VaultTrash        = lazy(() => import('@features/password-manager/VaultTrash'));
+const Profile           = lazy(() => import('@features/users/Profile'));
+const EditProfile       = lazy(() => import('@features/users/EditProfile'));
 const LazyMediaFilesPage      = lazy(() => import('@features/cinema/screens/media-files/index.js'));
 const LazyRecordDetailPage    = lazy(() => import('@features/cinema/screens/RecordDetailPage/index.jsx'));
 const LazyCollectionPage      = lazy(() => import('@features/cinema/screens/CollectionPage/index.jsx'));

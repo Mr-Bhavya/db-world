@@ -33,11 +33,16 @@ jobs:
         run: node ../scripts/ci/check-release-workflow.cjs
       - name: Test native compatibility fingerprint
         run: node --test ../scripts/ci/native-fingerprint.test.cjs
+      - name: Test crawler routing and SEO checks
+        run: |
+          npm test -- --run worker.test.js src/features/ipo/utils/format.test.js
+          node --test scripts/prerender-seo.node-test.mjs
+          node --test ../scripts/ci/check-seo.test.mjs
       - name: Lint
         run: npm run lint
 
   backend:
-    name: Backend · compile
+    name: Backend · compile and SEO tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -49,5 +54,5 @@ jobs:
           distribution: temurin
           java-version: '25'   # backend targets JDK 25
           cache: maven
-      - name: Compile
-        run: mvn -B -ntp compile
+      - name: Compile and test public SEO rendering
+        run: mvn -B -ntp -Dtest=SeoRenderControllerTest,SitemapControllerTest test

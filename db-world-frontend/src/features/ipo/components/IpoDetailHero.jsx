@@ -276,7 +276,7 @@ function figureFor(key, ipo, T, lead, shown = []) {
         <Component
           label="Listed at"
           value={formatCurrency(ipo.listingPrice)}
-          footnote={ipo.priceMax != null
+          footnote={formatPriceBand(null, ipo.priceMax) != null
             ? footnoteUnless('priceBand', { label: 'Issue price', value: formatCurrency(ipo.priceMax) })
             : null}
         />

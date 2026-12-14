@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import { Refresh } from '@mui/icons-material';
 import { motion, AnimatePresence } from 'framer-motion';
-import usePageMeta from '@shared/hooks/usePageMeta';
 import { useT } from '@shared/theme';
 import GameShell from './GameShell';
 
@@ -92,7 +91,6 @@ function hasMoves(g) {
 
 /* ── Component ───────────────────────────────────────────────────────────── */
 const Game2048 = () => {
-  usePageMeta('2048 — DB Games', { exact: true });
 
   const T        = useT();
   const [grid, setGrid]   = useState(INIT_GRID);

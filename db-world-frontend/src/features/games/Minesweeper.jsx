@@ -4,7 +4,6 @@ import {
   FlagRounded, RefreshRounded, SentimentVeryDissatisfiedRounded, TimerRounded,
 } from '@mui/icons-material';
 
-import usePageMeta from '@shared/hooks/usePageMeta';
 import { useT } from '@shared/theme';
 import GameShell from './GameShell';
 import { formatSeconds } from './gamesData';
@@ -102,7 +101,6 @@ const revealFrom = (board, level, startIndex) => {
 };
 
 export default function Minesweeper() {
-  usePageMeta('Minesweeper — DB Games', { exact: true });
 
   const T = useT();
   const [levelKey, setLevelKey] = useState('beginner');

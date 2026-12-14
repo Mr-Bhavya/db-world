@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Box, Button, Container, Typography } from '@mui/material';
 import { ArrowBackRounded } from '@mui/icons-material';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -7,6 +7,9 @@ import { motion, useReducedMotion } from 'framer-motion';
 import Constants from '@shared/constants';
 import { useT } from '@shared/theme';
 import { Aurora, GlassPanel } from '@shared/ui/surfaces';
+import EditorialSections from '@shared/content/EditorialSections';
+import usePageMeta from '@shared/hooks/usePageMeta';
+import { GAMES } from './gamesData';
 
 /**
  * The frame every game sits in.
@@ -24,6 +27,9 @@ export default function GameShell({ title, stats = [], width = 'sm', actions, ch
   const T = useT();
   const navigate = useNavigate();
   const reduce = useReducedMotion();
+  const { pathname } = useLocation();
+  const game = GAMES.find((entry) => entry.route === pathname);
+  usePageMeta(`${title} - DB Games`, { exact: true, description: game?.description });
 
   return (
     <Box
@@ -104,6 +110,14 @@ export default function GameShell({ title, stats = [], width = 'sm', actions, ch
         </Box>
 
         {footer && <Box sx={{ mt: 2 }}>{footer}</Box>}
+        {game && (
+          <EditorialSections
+            page="games"
+            sectionId={game.route.split('/').pop()}
+            showLead={false}
+            divider
+          />
+        )}
       </Container>
     </Box>
   );

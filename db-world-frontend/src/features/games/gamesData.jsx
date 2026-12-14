@@ -1,11 +1,9 @@
-import {
-  Album as ConnectFourIcon,
-  Apps as Icon2048,
-  Flag as MinesweeperIcon,
-  Grid3x3 as TicTacToeIcon,
-  LinearScale as SnakeIcon,
-  Style as MemoryIcon,
-} from '@mui/icons-material';
+import ConnectFourIcon from '@mui/icons-material/Album';
+import Icon2048 from '@mui/icons-material/Apps';
+import MinesweeperIcon from '@mui/icons-material/Flag';
+import TicTacToeIcon from '@mui/icons-material/Grid3x3';
+import SnakeIcon from '@mui/icons-material/LinearScale';
+import MemoryIcon from '@mui/icons-material/Style';
 
 import Constants from '@shared/constants';
 

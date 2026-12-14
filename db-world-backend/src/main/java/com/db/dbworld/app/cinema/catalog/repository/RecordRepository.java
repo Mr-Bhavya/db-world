@@ -578,6 +578,14 @@ public interface RecordRepository extends JpaRepository<RecordEntity, Long>,
     List<RecordEntity> findAllWithTmdbAndTags();
 
     @Query("""
+            SELECT DISTINCT r
+            FROM RecordEntity r
+            LEFT JOIN FETCH r.tmdb tmdb
+            LEFT JOIN FETCH tmdb.genres
+            """)
+    List<RecordEntity> findAllWithTmdbAndGenres();
+
+    @Query("""
             SELECT
                 r.id as id,
                 tmdb.title as title,

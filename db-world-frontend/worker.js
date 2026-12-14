@@ -1,6 +1,12 @@
 const API_ORIGIN = "https://api.db-world.in";
 const SITE_ORIGIN = "https://db-world.in";
 
+export const STATIC_SEO_PATHS = [
+  "/privacy", "/terms", "/contact", "/db-password-manager/generate-password",
+  ...["2048", "minesweeper", "connect-four", "snake", "memory-match", "tic-tac-toe"]
+    .map(game => `/db-games/${game}`),
+];
+
 const SEARCH_BOT =
   /googlebot|google-inspectiontool|bingbot|adidxbot|duckduckbot|yandexbot|baiduspider|applebot|slurp|ia_archiver|petalbot/i;
 const SOCIAL_BOT =
@@ -15,6 +21,14 @@ function seoPath(pathname) {
   if (pathname === "/db-cinema/movie") return "/api/seo/movies";
   if (pathname === "/db-cinema/tv-shows") return "/api/seo/series";
   if (pathname === "/db-ipo") return "/api/seo/ipo";
+
+  const genre = pathname.match(
+    /^\/db-cinema\/(browse|movie|tv-shows)\/genre\/([1-9][0-9]*)(?:-[^/]*)?$/,
+  );
+  if (genre) {
+    const section = { browse: "browse", movie: "movies", "tv-shows": "series" };
+    return `/api/seo/${section[genre[1]]}/genre/${genre[2]}`;
+  }
 
   const record = pathname.match(
     /^\/db-cinema\/(movie|series)\/([0-9]+)(?:-[^/]*)?$/,
@@ -123,6 +137,27 @@ export default {
 
     const path = upstreamPath(request);
     if (path) return serveUpstream(request, env, path);
+
+    if (SEARCH_BOT.test(request.headers.get("user-agent") || "") &&
+        STATIC_SEO_PATHS.includes(url.pathname)) {
+      const assetUrl = new URL(`/__seo${url.pathname}`, url);
+      const asset = await env.ASSETS.fetch(new Request(assetUrl, {
+        headers: { Accept: "text/html" },
+      }));
+      const html = await asset.text();
+      if (asset.status !== 200 ||
+          !html.includes(`<meta name="dbworld-prerender" content="${url.pathname}">`)) {
+        console.error(`Missing public prerender: ${url.pathname} (${asset.status})`);
+        return withSecurityHeaders(new Response("Public page temporarily unavailable", {
+          status: 503,
+          headers: { "Retry-After": "300", "X-Robots-Tag": "noindex" },
+        }));
+      }
+      return withSecurityHeaders(new Response(request.method === "HEAD" ? null : html, {
+        status: asset.status,
+        headers: asset.headers,
+      }));
+    }
 
     return withSecurityHeaders(await env.ASSETS.fetch(request));
   },

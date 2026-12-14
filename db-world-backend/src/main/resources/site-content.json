@@ -146,13 +146,15 @@
       "lead": "Six games that run entirely in the browser. No account, no download, no server round trip - your best scores are saved on the device you played on. Each one is quick to learn, so what follows is the part that is harder to find: the strategy that actually moves your score.",
       "sections": [
         {
+          "id": "2048",
           "heading": "2048",
           "paragraphs": [
-            "Slide numbered tiles in any direction; two tiles of the same value merge into their sum. Every move spawns a new 2 or 4 in a free cell, so the board fills whether or not your move achieved anything. You win at 2048 and lose when no move is legal.",
+            "Slide numbered tiles in any direction; two tiles of the same value merge into their sum. Every move that changes the board spawns a new 2 or 4 in a free cell. You win at 2048 and lose when no move is legal.",
             "The strategy that matters is corner discipline. Pick one corner, keep your largest tile there, and only ever use the two directions that cannot move it. Most losses come from a single upward swipe that dislodges the big tile and leaves it stranded mid-board with nothing to merge into. Build your second-largest tile in the cell beside it so the two can combine, and keep the whole edge in descending order - that turns a merge into a chain reaction instead of a single pop."
           ]
         },
         {
+          "id": "minesweeper",
           "heading": "Minesweeper",
           "paragraphs": [
             "Clear every safe cell without uncovering a mine. Each number tells you how many mines touch that cell, counting diagonals - eight neighbours, not four.",
@@ -160,6 +162,7 @@
           ]
         },
         {
+          "id": "connect-four",
           "heading": "Connect Four",
           "paragraphs": [
             "Drop discs into columns and line up four in a row - horizontally, vertically or diagonally. Gravity means you choose a column, not a cell, which is the entire game.",
@@ -167,6 +170,7 @@
           ]
         },
         {
+          "id": "snake",
           "heading": "Snake",
           "paragraphs": [
             "Steer the snake into food to grow. Hitting a wall or your own body ends the run, and the snake never stops moving, so not deciding is itself a decision.",
@@ -174,17 +178,49 @@
           ]
         },
         {
+          "id": "memory-match",
           "heading": "Memory Match",
           "paragraphs": [
-            "Flip two cards at a time to find matching pairs; the board clears when every pair is found. Scored on time, so speed and recall both count.",
+            "Flip two cards at a time to find matching pairs; the board clears when every pair is found. The game tracks moves and time, and saves your lowest move count on this device.",
             "The mistake is flipping at random once you already hold information. When a flip reveals a card you have seen before, go straight to its partner rather than continuing to explore - a known pair banked now is one less thing to remember later. When you have no information, turn over cards in a fixed reading order rather than jumping around: position is far easier to remember when it maps to a sequence, and the first pass through the board is where most of your recall is built."
           ]
         },
         {
+          "id": "tic-tac-toe",
           "heading": "Tic Tac Toe",
           "paragraphs": [
             "Three in a row on a three-by-three grid. Simple enough to solve completely, which is what makes it interesting.",
             "Played perfectly by both sides, every game is a draw - there is no opening that wins against correct defence. As the first player, the centre gives the most winning lines and a corner sets the most traps. The one rule that avoids nearly every loss: if you can win this move, take it; otherwise, if your opponent can win next move, block it. Against an opponent who opens in the centre, reply in a corner - replying on an edge is the mistake that loses."
+          ]
+        }
+      ]
+    },
+
+    "generator": {
+      "h1": "Password generator",
+      "title": "Password and passphrase generator",
+      "description": "Generate random passwords or memorable passphrases in your browser. Choose length and character types, with no account required.",
+      "lead": "Create a different password for each account, or switch to a passphrase when you need something easier to type. Generation uses your browser's cryptographic random-number source and does not send the generated value to the API.",
+      "sections": [
+        {
+          "heading": "Choose length before complexity",
+          "paragraphs": [
+            "Use the longest random password the destination accepts and store it in a password manager. The default here is 18 characters; shorten it only when a service imposes a limit. Character switches help meet a site's rules, but a short password does not become safe just by adding a symbol.",
+            "Do not reuse a generated value across accounts. A password exposed by one service can otherwise give someone access to another. Enable multi-factor authentication where available."
+          ]
+        },
+        {
+          "heading": "When to use a passphrase",
+          "paragraphs": [
+            "Passphrase mode joins randomly selected words. Increasing the word count increases the number of possible combinations. A sentence or quotation you invent yourself is not equivalent to randomly chosen words.",
+            "This generator uses a compact word list, so do not compare its word count directly with generators that use larger dictionaries. Prefer more words for a high-value account and check the destination's length limit."
+          ]
+        },
+        {
+          "heading": "Copy and store carefully",
+          "paragraphs": [
+            "The recent-value list belongs to this page session, not a saved vault. Store a password securely before leaving the page. Copying places the value on your clipboard, where other software or clipboard history may be able to read it.",
+            "Avoid generating or copying real account passwords on a shared or untrusted device. Never email a password to support."
           ]
         }
       ]

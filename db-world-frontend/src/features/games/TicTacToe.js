@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import { Refresh } from '@mui/icons-material';
 import { motion, AnimatePresence } from 'framer-motion';
-import usePageMeta from '@shared/hooks/usePageMeta';
 import { useT } from '@shared/theme';
 import GameShell from './GameShell';
 
@@ -18,7 +17,6 @@ function checkWinner(board) {
 }
 
 const TicTacToe = () => {
-  usePageMeta('Tic Tac Toe — DB Games', { exact: true });
 
   const T        = useT();
   const [board, setBoard]   = useState(Array(9).fill(EMPTY));

@@ -43,7 +43,7 @@ public record SiteContent(Map<String, Page> pages) {
      * those; a third shape has to be taught to both or the two sides stop matching.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Section(String heading, List<String> paragraphs, List<Term> list) {
+    public record Section(String id, String heading, List<String> paragraphs, List<Term> list) {
 
         public List<String> paragraphsOrEmpty() {
             return paragraphs == null ? List.of() : paragraphs;

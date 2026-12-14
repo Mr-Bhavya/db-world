@@ -38,12 +38,15 @@ import { pageContent } from './siteContent';
  *                                   widgets; not on one that is already only prose.
  * @param {object}  [props.sx]
  */
-export default function EditorialSections({ page, showLead = true, divider = false, sx }) {
+export default function EditorialSections({ page, sectionId, showLead = true, divider = false, sx }) {
   const T = useT();
   const content = pageContent(page);
+  const sections = sectionId
+    ? content?.sections?.filter((section) => section.id === sectionId)
+    : content?.sections;
 
   // A missing key degrades to no block, never to a blank screen.
-  if (!content?.sections?.length) return null;
+  if (!sections?.length) return null;
 
   /** Prose gets a reading measure; the section itself does not. See the layout note. */
   const measure = { maxWidth: '68ch' };
@@ -79,7 +82,7 @@ export default function EditorialSections({ page, showLead = true, divider = fal
         </Typography>
       )}
 
-      {content.sections.map((section) => (
+      {sections.map((section) => (
         <Box key={section.heading} sx={{ mb: { xs: 4, md: 5 }, '&:last-of-type': { mb: 0 } }}>
           {/* h2 throughout: the page's own hero owns the single h1, and a second one
               here would leave the document with two competing top-level headings. */}

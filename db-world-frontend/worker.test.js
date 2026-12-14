@@ -1,12 +1,52 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import worker, { upstreamPath } from './worker';
+import worker, { STATIC_SEO_PATHS, upstreamPath } from './worker';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('Cloudflare SEO worker routing', () => {
+  it.each(STATIC_SEO_PATHS)('serves the built public content for %s without forwarding credentials', async (path) => {
+    const html = `<meta name="dbworld-prerender" content="${path}"><h1>Public content</h1>`;
+    const assets = vi.fn().mockResolvedValue(new Response(html, {
+      headers: { 'Content-Type': 'text/html' },
+    }));
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await worker.fetch(new Request(`https://db-world.in${path}`, {
+      headers: { 'User-Agent': 'Googlebot/2.1', Cookie: 'private=session', Authorization: 'Bearer private' },
+    }), { ASSETS: { fetch: assets } });
+    const request = assets.mock.calls[0][0];
+    expect(new URL(request.url).pathname).toBe(`/__seo${path}`);
+    expect(request.headers.has('cookie')).toBe(false);
+    expect(request.headers.has('authorization')).toBe(false);
+    expect(await response.text()).toBe(html);
+    expect(response.status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['/privacy', '/db-games/snake', '/db-password-manager/generate-password', '/db-games/unknown'])(
+    'keeps the normal visitor experience on %s', async (path) => {
+      const assets = vi.fn().mockResolvedValue(new Response('Interactive SPA'));
+      const request = new Request(`https://db-world.in${path}`);
+      await worker.fetch(request, { ASSETS: { fetch: assets } });
+      expect(assets).toHaveBeenCalledWith(request);
+    });
+
+  it('fails explicitly instead of presenting a missing prerender as indexable SPA HTML', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await worker.fetch(new Request('https://db-world.in/privacy', {
+        headers: { 'User-Agent': 'Googlebot/2.1' },
+      }), { ASSETS: { fetch: vi.fn().mockResolvedValue(new Response('<div id="root"></div>')) } });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('Retry-After')).toBe('300');
+      expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+      expect(console.error).toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('proxies the canonical sitemap instead of serving the SPA shell', () => {
     expect(
       upstreamPath(new Request('https://db-world.in/sitemap.xml'))
@@ -117,6 +157,29 @@ describe('Cloudflare SEO worker routing', () => {
 
     expect(upstreamPath(request)).toBe('/api/seo/browse');
   });
+
+  it.each([
+    ['browse', 'browse'],
+    ['movie', 'movies'],
+    ['tv-shows', 'series'],
+  ])('renders %s genre URLs for search engines', (section, endpoint) => {
+    const request = new Request(`https://db-world.in/db-cinema/${section}/genre/35-comedy`, {
+      headers: { 'User-Agent': 'Google-InspectionTool/1.0' },
+    });
+
+    expect(upstreamPath(request)).toBe(`/api/seo/${endpoint}/genre/35`);
+  });
+
+  it.each(['Mozilla/5.0', 'WhatsApp/2.0', 'Mediapartners-Google'])(
+    'does not change genre routing for %s',
+    (userAgent) => {
+      const request = new Request('https://db-world.in/db-cinema/movie/genre/35-comedy', {
+        headers: { 'User-Agent': userAgent },
+      });
+
+      expect(upstreamPath(request)).toBeNull();
+    },
+  );
 
   it('routes record pages to the noindex-capable renderer', () => {
     const request = new Request('https://db-world.in/db-cinema/movie/42-example', {

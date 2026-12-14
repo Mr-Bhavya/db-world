@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Box, Button, Grid, Typography } from '@mui/material';
 import { Refresh } from '@mui/icons-material';
 import { motion, AnimatePresence } from 'framer-motion';
-import usePageMeta from '@shared/hooks/usePageMeta';
 import { useT } from '@shared/theme';
 import GameShell from './GameShell';
 
@@ -25,7 +24,6 @@ function makeCards(count = 8) {
 }
 
 const MemoryMatch = () => {
-  usePageMeta('Memory Match — DB Games', { exact: true });
 
   const T          = useT();
   const [cards, setCards]     = useState(() => makeCards(8));

@@ -3,7 +3,6 @@ import { Box, Button, Typography } from '@mui/material';
 import { PersonRounded, RefreshRounded, SmartToyRounded } from '@mui/icons-material';
 import { motion, useReducedMotion } from 'framer-motion';
 
-import usePageMeta from '@shared/hooks/usePageMeta';
 import { useT } from '@shared/theme';
 import GameShell from './GameShell';
 
@@ -184,7 +183,6 @@ const chooseColumn = (board, me) => {
 // -- Component ----------------------------------------------------------------
 
 export default function ConnectFour() {
-  usePageMeta('Connect Four — DB Games', { exact: true });
 
   const T = useT();
   const reduce = useReducedMotion();
