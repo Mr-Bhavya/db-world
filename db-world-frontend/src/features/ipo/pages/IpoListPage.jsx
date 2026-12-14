@@ -1,11 +1,19 @@
-import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Box, Typography, Button } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
+import RocketLaunchRoundedIcon from '@mui/icons-material/RocketLaunchRounded';
+import BookmarkAddedOutlinedIcon from '@mui/icons-material/BookmarkAddedOutlined';
 import { useT } from '@shared/theme';
-import { IPO_LIST_PAGE_SX, IPO_PAGE_TOP } from '../ipoLayout';
+import Constants from '@shared/constants';
+import {
+  IPO_LIST_FILTER_TOP,
+  IPO_LIST_HEADER_HEIGHT,
+  IPO_LIST_HEADER_TOP,
+  IPO_LIST_PAGE_SX,
+} from '../ipoLayout';
 import { useIpos } from '../hooks/useIpo';
 import { formatIstTime, groupIposByStage, matchesIpoQuery } from '../utils/format';
 import IpoHero from '../components/IpoHero';
@@ -17,18 +25,19 @@ import IpoLearn from '../components/IpoLearn';
 import AdSlot from '@shared/ads/AdSlot';
 
 const SKELETON_COUNT = 8;
+const STICKY_GLASS_FILTER = 'blur(18px) saturate(160%)'; // ds-allow-hardcode: measured list glass blur
 
 /**
  * Sticky heading for one grouped section. Sticks to just under the fixed app bar so you always know
  * which stage the cards under your cursor belong to while scrolling a long list, the whole point of
  * grouping is lost if the label scrolls away from the cards it describes.
  */
-function SectionHeading({ label, count }) {
+function SectionHeading({ label, count, stickyTop }) {
   const T = useT();
   return (
     <Box sx={{
       position: 'sticky',
-      top: IPO_PAGE_TOP,
+      top: stickyTop,
       zIndex: 2,
       display: 'flex', alignItems: 'center', gap: 1,
       py: 1, mb: 1.25,
@@ -57,6 +66,11 @@ const DEFAULT_SORT = 'date';
 
 export default function IpoListPage() {
   const T = useT();
+  const navigate = useNavigate();
+  const reduce = useReducedMotion();
+  const filterRef = useRef(null);
+  const [showStickyHeader, setShowStickyHeader] = useState(false);
+  const [filterHeight, setFilterHeight] = useState(0);
 
   // Filter/sort live in the URL query string (not local state) so that leaving for an IPO's
   // detail page and coming back, via the detail page's history "back", lands on the SAME
@@ -69,6 +83,23 @@ export default function IpoListPage() {
 
   const { data, isLoading, isError, refetch, isFetching } = useIpos({ status, type, sort });
   const lastUpdated = formatIstTime(data?.lastUpdated);
+
+  useEffect(() => {
+    const update = () => setShowStickyHeader(window.scrollY > IPO_LIST_HEADER_HEIGHT + 12);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
+
+  useEffect(() => {
+    const node = filterRef.current;
+    if (!node) return undefined;
+    const update = () => setFilterHeight(Math.ceil(node.getBoundingClientRect().height));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   // Search is local state, not a URL param: it's a transient "find this one" gesture rather than a
   // view worth sharing or restoring, and every keystroke in the query string would bury the back
@@ -135,15 +166,140 @@ export default function IpoListPage() {
       />
       <IpoHero lastUpdated={lastUpdated} />
 
-      <IpoFilterBar
-        type={type}
-        status={status}
-        sort={sort}
-        onChange={handleFilterChange}
-        count={isLoading ? null : ipos.length}
-        query={query}
-        onQueryChange={setQuery}
-      />
+      <AnimatePresence initial={false}>
+        {showStickyHeader && (
+          <Box
+            component={motion.div}
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            transition={{ duration: reduce ? 0.12 : 0.18, ease: 'easeOut' }}
+            sx={{
+              position: 'fixed',
+              top: IPO_LIST_HEADER_TOP,
+              left: 0,
+              right: 0,
+              zIndex: 6,
+              height: IPO_LIST_HEADER_HEIGHT,
+              pointerEvents: 'none',
+              '&::after': {
+                content: '""',
+                position: 'absolute',
+                inset: 0,
+                bottom: -18,
+                zIndex: -1,
+                pointerEvents: 'none',
+                background: `linear-gradient(to bottom, ${alpha(T.bg, 0.78)} 0%, ${alpha(T.bg, 0.38)} 65%, ${alpha(T.bg, 0)} 100%)`,
+              },
+            }}
+          >
+            <Box sx={{
+              ...IPO_LIST_PAGE_SX,
+              pt: 0,
+              pb: 0,
+              height: IPO_LIST_HEADER_HEIGHT,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+            }}>
+              <Box sx={{
+                minWidth: 0,
+                flex: 1,
+                height: IPO_LIST_HEADER_HEIGHT,
+                px: 1.75,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.9,
+                borderRadius: 999,
+                color: T.textPrimary,
+                bgcolor: alpha(T.bg, 0.78),
+                border: `1px solid ${alpha(T.textPrimary, 0.14)}`,
+                backdropFilter: STICKY_GLASS_FILTER,
+                WebkitBackdropFilter: STICKY_GLASS_FILTER,
+                pointerEvents: 'auto',
+              }}>
+                <RocketLaunchRoundedIcon sx={{ fontSize: 19, color: T.teal, flexShrink: 0 }} />
+                <Typography noWrap sx={{ fontSize: 15, fontWeight: 800 }}>
+                  IPO Radar
+                </Typography>
+                {!isLoading && (
+                  <Typography sx={{
+                    ml: 'auto', fontSize: 11, fontWeight: 800,
+                    color: T.textMuted, whiteSpace: 'nowrap',
+                  }}>
+                    {ipos.length} {ipos.length === 1 ? 'IPO' : 'IPOs'}
+                  </Typography>
+                )}
+              </Box>
+              <Button
+                onClick={() => navigate(Constants.DB_IPO_MY_ROUTE)}
+                aria-label="Open My IPOs"
+                sx={{
+                  minWidth: 44,
+                  width: { xs: 44, sm: 'auto' },
+                  height: IPO_LIST_HEADER_HEIGHT,
+                  px: { xs: 0, sm: 1.5 },
+                  borderRadius: 999,
+                  textTransform: 'none',
+                  fontWeight: 800,
+                  color: T.textPrimary,
+                  bgcolor: alpha(T.bg, 0.78),
+                  border: `1px solid ${alpha(T.textPrimary, 0.14)}`,
+                  backdropFilter: STICKY_GLASS_FILTER,
+                  WebkitBackdropFilter: STICKY_GLASS_FILTER,
+                  pointerEvents: 'auto',
+                  '&:hover': { bgcolor: T.glassHover, color: T.teal },
+                }}
+              >
+                <BookmarkAddedOutlinedIcon sx={{ fontSize: 19 }} />
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, ml: 0.75 }}>
+                  My IPOs
+                </Box>
+              </Button>
+            </Box>
+          </Box>
+        )}
+      </AnimatePresence>
+
+      <Box
+        ref={filterRef}
+        sx={{
+          position: 'sticky',
+          top: IPO_LIST_FILTER_TOP,
+          zIndex: 5,
+          display: 'flow-root',
+          mb: { xs: 2, sm: 2.5 },
+          p: 0.5,
+          mx: -0.5,
+          borderRadius: 3.5,
+          bgcolor: T.bg,
+          border: `1px solid ${alpha(T.textPrimary, 0.1)}`,
+          boxShadow: `0 8px 22px ${alpha(T.bg, 0.72)}`, // ds-allow-hardcode: measured sticky elevation
+          isolation: 'isolate',
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: '100%',
+            height: 14,
+            zIndex: -1,
+            pointerEvents: 'none',
+            background: `linear-gradient(to bottom, ${alpha(T.bg, 0.88)}, ${alpha(T.bg, 0)})`,
+          },
+          '& > *': { mb: '0 !important' },
+        }}
+      >
+        <IpoFilterBar
+          type={type}
+          status={status}
+          sort={sort}
+          onChange={handleFilterChange}
+          count={isLoading ? null : ipos.length}
+          query={query}
+          onQueryChange={setQuery}
+        />
+      </Box>
 
       {isError && data && (
         <Typography role="alert" sx={{ color: T.error, mb: 2 }}>
@@ -206,7 +362,11 @@ export default function IpoListPage() {
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 3, sm: 3.5 } }}>
           {sections.map((section) => (
             <Box key={section.key}>
-              <SectionHeading label={section.label} count={section.ipos.length} />
+              <SectionHeading
+                label={section.label}
+                count={section.ipos.length}
+                stickyTop={`calc(${IPO_LIST_FILTER_TOP} + ${filterHeight}px + 8px)`}
+              />
               <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns }}>
                 {section.ipos.map((ipo, i) => (
                   <IpoCard key={ipo.id} ipo={ipo} index={i} />

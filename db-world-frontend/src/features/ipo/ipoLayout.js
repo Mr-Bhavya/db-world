@@ -19,6 +19,11 @@ export { PROSE_MAX_W };
 const SAFE_AREA_TOP = 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))';
 export const IPO_PAGE_TOP = SAFE_AREA_TOP;
 
+export const IPO_LIST_HEADER_HEIGHT = 44;
+export const IPO_LIST_HEADER_TOP = `max(8px, ${SAFE_AREA_TOP})`;
+export const IPO_LIST_FILTER_TOP =
+  `calc(${IPO_LIST_HEADER_TOP} + ${IPO_LIST_HEADER_HEIGHT}px + 8px)`;
+
 /** Fixed app-bar clearance, including the Android edge-to-edge status-bar inset. */
 export const IPO_APP_BAR_TOP = {
   xs: `calc(${HEADER_HEIGHT.xs}px + ${SAFE_AREA_TOP})`,
