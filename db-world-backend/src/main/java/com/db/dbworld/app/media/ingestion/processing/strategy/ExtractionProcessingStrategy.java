@@ -4,6 +4,7 @@ import com.db.dbworld.app.admin.config.registry.ConfigKeys;
 import com.db.dbworld.app.admin.config.service.SettingsService;
 import com.db.dbworld.app.media.ingestion.model.IngestionContext;
 import com.db.dbworld.app.media.ingestion.model.ProcessingResult;
+import com.db.dbworld.app.media.ingestion.processing.fs.FileStorageService;
 import com.db.dbworld.app.media.ingestion.spi.ProcessingStrategy;
 import com.db.dbworld.app.media.ingestion.tracking.ProgressSnapshot;
 import com.db.dbworld.app.media.ingestion.tracking.TrackingService;
@@ -37,6 +38,7 @@ public class ExtractionProcessingStrategy implements ProcessingStrategy {
     private final ProcessExecutor processExecutor;
     private final TrackingService trackingService;
     private final SettingsService settingsService;
+    private final FileStorageService fileStorageService;
 
     @Override
     public boolean supports(IngestionContext ctx) {
@@ -55,7 +57,11 @@ public class ExtractionProcessingStrategy implements ProcessingStrategy {
         ProcessingResult result = new ProcessingResult();
 
         Path archivePath = ctx.getDownload().getFilePath();
-        Path extractDir = archivePath.getParent().resolve(stripExtension(archivePath.getFileName().toString()));
+        int pathHash = Math.floorMod(archivePath.toAbsolutePath().normalize().hashCode(), 0x7fffffff);
+        Path extractDir = ctx.getArchiveExtractionTarget() != null
+                ? ctx.getArchiveExtractionTarget()
+                : fileStorageService.resolveTempDir(ctx)
+                        .resolve("extract-" + pathHash + "-" + stripExtension(archivePath.getFileName().toString()));
 
         log.info("[{}] Extracting {} → {}", ctx.getJobId(), archivePath.getFileName(), extractDir);
         ctx.log("EXTRACT", "Extracting: " + archivePath + " → " + extractDir);

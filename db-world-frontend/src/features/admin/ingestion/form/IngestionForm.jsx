@@ -14,6 +14,8 @@ import {
   Stack,
   Switch,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
   useMediaQuery,
   useTheme,
@@ -37,6 +39,8 @@ import {
   AutoAwesomeRounded as AutoAwesome,
   LockResetRounded as LockReset,
   SubtitlesRounded as Subtitles,
+  InsertDriveFileRounded as InsertDriveFile,
+  CloudUploadRounded as CloudUpload,
 } from '@mui/icons-material';
 import { AnimatePresence } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
@@ -47,7 +51,7 @@ import YtFormatPicker from './YtFormatPicker';
 import PlaylistPicker from './PlaylistPicker';
 import { detectUrlType, isYtDlp } from './UrlDetector';
 import { EpisodePicker, SeasonPicker, useTmdbSeasons } from './EpisodePickers';
-import { startIngestion } from '../services/ingestionApi';
+import { getIngestionUploadLocations, linkExistingFile, listServerMediaNames, resolveServerPath, resolveUploadedFilePath, startIngestion } from '../services/ingestionApi';
 import { getMediaFiles } from '../../api/adminApi';
 import { useYtFormats } from '../hooks/useYtFormats';
 import useIngestionStore from '../store/ingestionStore';
@@ -55,6 +59,9 @@ import { OptionTile, SectionCard } from './IngestionFormParts';
 import { UrlRow } from './UrlRow';
 import { EMPTY_DEFAULTS, schema } from './ingestionSchema';
 import { mediaDuplicateKey, sourceFileName } from './mediaDuplicate';
+import { formatSize } from '../utils/format';
+import FileBrowserDialog from '../files/FileBrowserDialog';
+import { useUploadManager } from '@features/admin/filemanager/upload/useUploadManager';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main Form
@@ -73,6 +80,12 @@ export default function IngestionForm({
   const isLgUp = useMediaQuery(theme.breakpoints.up('lg'));
   const isSmDown = useMediaQuery(theme.breakpoints.down('sm'));
   const setActiveTab = useIngestionStore((s) => s.setActiveTab);
+  const uploadManager = useUploadManager();
+  const { data: fileLocations = [] } = useQuery({
+    queryKey: ['ingestion', 'upload-locations'],
+    queryFn: getIngestionUploadLocations,
+    staleTime: 60_000,
+  });
 
   const torrentInputRef = useRef(null);
   const fetchTimerRef = useRef(null);
@@ -83,6 +96,14 @@ export default function IngestionForm({
   const [fetchUrl, setFetchUrl] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showZipPassword, setShowZipPassword] = useState(false);
+  const [sourceMode, setSourceMode] = useState('url');
+  const [serverPath, setServerPath] = useState('');
+  const [serverFileNames, setServerFileNames] = useState([]);
+  const [serverBrowserOpen, setServerBrowserOpen] = useState(false);
+  const [deviceFiles, setDeviceFiles] = useState([]);
+  const [sourceDuplicateOverride, setSourceDuplicateOverride] = useState(false);
+  const [uploadLocationId, setUploadLocationId] = useState('');
+  const deviceInputRef = useRef(null);
   const [duplicateOverrides, setDuplicateOverrides] = useState(() => new Set());
 
   // In dialog / rerun-with-edit mode the caller passes a form-shaped snapshot;
@@ -176,6 +197,34 @@ export default function IngestionForm({
     } : null;
   }), [existingMediaFiles, urls]);
 
+  const sourceDuplicateMatches = useMemo(() => {
+    const candidates = sourceMode === 'server'
+      ? (serverFileNames.length ? serverFileNames : (serverPath ? [sourceFileName(serverPath)] : []))
+      : sourceMode === 'device'
+        ? deviceFiles.map(file => file.name)
+        : [];
+    return candidates.flatMap(candidate => {
+      const key = mediaDuplicateKey(candidate);
+      const match = existingMediaFiles.find(file => (
+        mediaDuplicateKey(file.fileName) === key
+        || mediaDuplicateKey(file.technicalInfo?.originalFileName) === key
+      ));
+      return match ? [{ candidate, match }] : [];
+    });
+  }, [deviceFiles, existingMediaFiles, serverPath, serverFileNames, sourceMode]);
+
+  useEffect(() => {
+    if (uploadLocationId || !fileLocations.length) return;
+    const preferred = fileLocations.find(location => (
+      location.enabled && location.available && /temp|upload/i.test(`${location.label} ${location.absolutePath}`)
+    )) || fileLocations.find(location => location.enabled && location.available);
+    if (preferred) setUploadLocationId(preferred.id);
+  }, [fileLocations, uploadLocationId]);
+
+  useEffect(() => {
+    setSourceDuplicateOverride(false);
+  }, [sourceMode, serverPath, serverFileNames.length, deviceFiles.length]);
+
   // Pre-select the record when we arrived here from a record's "Add media files" button. Consumed
   // once (cleared after), and only for the main New Job form — never the rerun/edit dialog.
   const prefillRecord = useIngestionStore((s) => s.prefillRecord);
@@ -240,6 +289,11 @@ export default function IngestionForm({
     reset(defaults);
     clearTransientState();
     setDuplicateOverrides(new Set());
+    setDeviceFiles([]);
+    setServerPath('');
+    setServerFileNames([]);
+    setSourceMode('url');
+    setSourceDuplicateOverride(false);
   }, [reset, clearTransientState, defaults]);
 
   const handleTorrentFile = useCallback((e) => {
@@ -315,17 +369,32 @@ export default function IngestionForm({
         notify.warning('Review duplicate warnings or choose Add anyway before submitting');
         return;
       }
+      if (sourceMode !== 'url' && sourceDuplicateMatches.length > 0 && !sourceDuplicateOverride) {
+        notify.warning('Review the matching media warning or choose Add anyway');
+        return;
+      }
+
+      if (!submitOverride && sourceMode === 'server' && !serverPath) {
+        notify.warning('Select a server file or folder');
+        return;
+      }
+      if (!submitOverride && sourceMode === 'device' && deviceFiles.length === 0) {
+        notify.warning('Select at least one file to upload');
+        return;
+      }
 
       // A rerun (submitOverride) may proceed with no URL here — the server backfills the original
       // source (URL / .torrent bytes) that the params snapshot can't echo.
-      if (!submitOverride && !torrentBase64 && uris.length === 0) {
+      if (!submitOverride && sourceMode === 'url' && !torrentBase64 && uris.length === 0) {
         notify.warning('Provide at least one URL or upload a .torrent file');
         return;
       }
 
       const sharedOptions = {
         recordId: data.record?.id ?? null,
-        allowDuplicate: validUrls.some(entry => duplicateOverrides.has(entry.originalIndex)),
+        allowDuplicate: sourceMode === 'url'
+          ? (validUrls.some(entry => duplicateOverrides.has(entry.originalIndex)) ? true : undefined)
+          : sourceDuplicateOverride,
         onlyAudio: isYtMode ? !!data.audioOnly : false,
         extract: !!data.extract,
         urlProtected: !!data.useAuth,
@@ -334,7 +403,7 @@ export default function IngestionForm({
         extractPassword:
           data.extract && data.zipPwd ? data.zipPwd : undefined,
         // Opt-in: pause after download to hand-pick audio/subtitle tracks on the live job.
-        reviewTracks: !!data.reviewTracks,
+        reviewTracks: data.reviewTracks,
         videoITag: isYtMode && !data.audioOnly ? data.videoITag : undefined,
         audioITag: isYtMode ? data.audioITag : undefined,
         // Quality preset — used by playlists (itags differ per video) and ignored by the
@@ -342,6 +411,63 @@ export default function IngestionForm({
         videoQuality: isYtMode && !data.audioOnly ? (data.videoQuality || undefined) : undefined,
         ...(torrentBase64 ? { torrentBase64 } : {}),
       };
+
+      if (sourceMode === 'server' && !submitOverride) {
+        try {
+          const res = await linkExistingFile({
+            ...sharedOptions,
+            localFilePath: serverPath,
+            season: data.season != null ? Number(data.season) : null,
+            episode: data.episode != null ? Number(data.episode) : null,
+          });
+          if (res?.httpStatusCode === 200 || res?.httpStatusCode === 201) {
+            notify.success('Processing job started');
+            handleReset();
+            setActiveTab(1);
+            onSubmitted?.();
+          } else {
+            notify.error(res?.message || 'Failed to start processing job');
+          }
+        } catch (error) {
+          notify.error(error?.response?.data?.message ?? 'Failed to start processing job');
+        }
+        return;
+      }
+
+      if (sourceMode === 'device' && !submitOverride) {
+        const location = fileLocations.find(item => item.id === uploadLocationId);
+        if (!location) {
+          notify.error('Select an upload destination');
+          return;
+        }
+        uploadManager.startUploads(deviceFiles, {
+          locationId: uploadLocationId,
+          path: '/',
+          onConflict: 'rename',
+          onDone: (fileItem) => {
+            void resolveUploadedFilePath(uploadLocationId, fileItem?.path || '/')
+              .then(localFilePath => linkExistingFile({
+                ...sharedOptions,
+                localFilePath,
+                season: data.season != null ? Number(data.season) : null,
+                episode: data.episode != null ? Number(data.episode) : null,
+              }))
+              .then((result) => {
+              if (result?.httpStatusCode >= 400 || result?.success === false) {
+                throw new Error(result?.message || `Failed to process ${fileItem?.name || 'uploaded file'}`);
+              }
+              notify.success(`${fileItem?.name || 'File'} processing started`);
+              setActiveTab(1);
+              onSubmitted?.();
+            }).catch(error => {
+              notify.error(error?.response?.data?.message ?? error?.message ?? `Failed to process ${fileItem?.name || 'uploaded file'}`);
+            });
+          },
+        });
+        notify.success(`${deviceFiles.length} upload${deviceFiles.length > 1 ? 's' : ''} started in the background`);
+        setDeviceFiles([]);
+        return;
+      }
 
       // Rerun-with-edit: one job via the caller's override (POST /{jobId}/rerun), which backfills
       // secrets server-side. No playlist / multi-URL fan-out — a rerun re-runs a single job.
@@ -483,6 +609,14 @@ export default function IngestionForm({
       duplicateOverrides,
       onSubmitted,
       submitOverride,
+      sourceMode,
+      serverPath,
+      deviceFiles,
+      fileLocations,
+      uploadLocationId,
+      uploadManager,
+      sourceDuplicateMatches,
+      sourceDuplicateOverride,
     ]
   );
 
@@ -491,9 +625,17 @@ export default function IngestionForm({
     if (isPlaylist) {
       return `Start Playlist · ${playlistSelected.size} item${playlistSelected.size !== 1 ? 's' : ''}`;
     }
+    if (sourceMode === 'server') return serverPath ? 'Process server item' : 'Select server item';
+    if (sourceMode === 'device') return `Upload & process ${deviceFiles.length || ''}`.trim();
     const count = Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0);
     return `Start ${count > 1 ? `${count} Jobs` : 'Job'}`;
-  }, [isSubmitting, isPlaylist, playlistSelected, nonEmptyUrlsCount, torrentBase64]);
+  }, [isSubmitting, isPlaylist, playlistSelected, sourceMode, serverPath, deviceFiles.length, nonEmptyUrlsCount, torrentBase64]);
+
+  const targetCount = sourceMode === 'server'
+    ? (serverPath ? 1 : 0)
+    : sourceMode === 'device'
+      ? deviceFiles.length
+      : Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0);
 
   return (
     <Box
@@ -608,10 +750,10 @@ export default function IngestionForm({
             {/* Source input */}
             <SectionCard
               title="Source input"
-              subtitle="Add URLs or upload a .torrent file"
+              subtitle="Start from a URL, an existing server item, or a background device upload"
               icon={<LinkIcon fontSize="small" />}
               action={
-                !isYtMode ? (
+                sourceMode === 'url' && !isYtMode ? (
                   <Button
                     size="small"
                     startIcon={<Add />}
@@ -625,6 +767,41 @@ export default function IngestionForm({
               }
             >
               <Stack spacing={1.1}>
+                {!dialogMode && <ToggleButtonGroup
+                  value={sourceMode}
+                  exclusive
+                  onChange={(_, value) => value && setSourceMode(value)}
+                  size="small"
+                  sx={{ alignSelf: { xs: 'stretch', sm: 'flex-start' }, '& .MuiToggleButton-root': { textTransform: 'none', gap: 0.6, px: 1.4 } }}
+                >
+                  <ToggleButton value="url"><LinkIcon sx={{ fontSize: 16 }} /> URL / torrent</ToggleButton>
+                  <ToggleButton value="server"><InsertDriveFile sx={{ fontSize: 16 }} /> Server file</ToggleButton>
+                  <ToggleButton value="device"><CloudUpload sx={{ fontSize: 16 }} /> Upload device</ToggleButton>
+                </ToggleButtonGroup>}
+
+                {sourceMode !== 'url' && sourceDuplicateMatches.length > 0 && (
+                  <Alert severity={sourceDuplicateOverride ? 'info' : 'warning'} variant="outlined">
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
+                      <Box flex={1} minWidth={0}>
+                        <Typography variant="caption" fontWeight={800} display="block">
+                          {sourceDuplicateOverride ? 'Duplicate override enabled' : 'Possible duplicate media'}
+                        </Typography>
+                        {sourceDuplicateMatches.map(({ candidate, match }) => (
+                          <Typography key={`${candidate}-${match.id}`} variant="caption" color="text.secondary" display="block" sx={{ wordBreak: 'break-word' }}>
+                            {candidate} matches {match.fileName}
+                          </Typography>
+                        ))}
+                      </Box>
+                      <Button size="small" onClick={() => setSourceDuplicateOverride(value => !value)}
+                        variant={sourceDuplicateOverride ? 'outlined' : 'contained'}>
+                        {sourceDuplicateOverride ? 'Undo override' : 'Add anyway'}
+                      </Button>
+                    </Stack>
+                  </Alert>
+                )}
+
+                {sourceMode === 'url' ? (
+                  <>
                 {showPerUrlEpisode ? (
                   <Alert
                     severity="info"
@@ -743,6 +920,72 @@ export default function IngestionForm({
                     </Box>
                   </Stack>
                 </Paper>
+                  </>
+                ) : sourceMode === 'server' ? (
+                  <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2.5, borderColor: S.border, bgcolor: S.inset }}>
+                    <Stack spacing={1}>
+                      <Typography variant="body2" fontWeight={750}>Server file or folder</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Media files enter the same extraction, FFmpeg, MediaInfo, and duplicate checks as downloaded jobs.
+                      </Typography>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          value={serverPath}
+                          label="Selected server path"
+                          placeholder="Choose a file or folder"
+                          InputProps={{ readOnly: true }}
+                        />
+                        <Button variant="outlined" onClick={() => setServerBrowserOpen(true)} startIcon={<InsertDriveFile />}
+                          sx={{ borderRadius: 999, flexShrink: 0, textTransform: 'none' }}>
+                          Browse
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                ) : (
+                  <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2.5, borderColor: S.border, borderStyle: 'dashed', bgcolor: S.inset }}>
+                    <Stack spacing={1.25}>
+                      <Typography variant="body2" fontWeight={750}>Upload from this device</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Files upload in resumable chunks. Processing starts automatically after each upload completes.
+                      </Typography>
+                      <input
+                        ref={deviceInputRef}
+                        type="file"
+                        multiple
+                        accept=".mkv,.mp4,.avi,.mov,.m4v,.webm,.zip,.rar,.7z,.tar"
+                        style={{ display: 'none' }}
+                        onChange={(event) => setDeviceFiles(Array.from(event.target.files || []))}
+                      />
+                      <TextField
+                        select
+                        size="small"
+                        label="Upload destination"
+                        value={uploadLocationId}
+                        onChange={(event) => setUploadLocationId(event.target.value)}
+                      >
+                        {fileLocations.filter(location => location.enabled && location.available).map(location => (
+                          <MenuItem key={location.id} value={location.id}>{location.label}</MenuItem>
+                        ))}
+                      </TextField>
+                      <Button variant="outlined" startIcon={<CloudUpload />} onClick={() => deviceInputRef.current?.click()}
+                        sx={{ borderRadius: 999, alignSelf: { xs: 'stretch', sm: 'flex-start' }, textTransform: 'none' }}>
+                        Select files
+                      </Button>
+                      {deviceFiles.length > 0 && (
+                        <Stack spacing={0.5}>
+                          {deviceFiles.map(file => (
+                            <Chip key={`${file.name}-${file.size}`} label={`${file.name} · ${formatSize(file.size)}`}
+                              onDelete={() => setDeviceFiles(current => current.filter(item => item !== file))}
+                              sx={{ justifyContent: 'space-between' }} />
+                          ))}
+                        </Stack>
+                      )}
+                    </Stack>
+                  </Paper>
+                )}
               </Stack>
             </SectionCard>
 
@@ -1156,7 +1399,7 @@ export default function IngestionForm({
                   label={
                     isPlaylist
                       ? `${playlistSelected.size} selected`
-                      : `${Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0)} job target${Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0) !== 1 ? 's' : ''
+                      : `${targetCount} job target${targetCount !== 1 ? 's' : ''
                       }`
                   }
                 />
@@ -1218,7 +1461,7 @@ export default function IngestionForm({
                 label={
                   isPlaylist
                     ? `${playlistSelected.size}`
-                    : `${Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0)}`
+                    : `${targetCount}`
                 }
               />
 
@@ -1260,6 +1503,30 @@ export default function IngestionForm({
         </Paper>
         )}
       </Stack>
+      <FileBrowserDialog
+        open={serverBrowserOpen}
+        onClose={() => setServerBrowserOpen(false)}
+        folderMode
+        title="Select server file or folder"
+        onSelect={async (item) => {
+          try {
+            if (item.directory) {
+              const [absolute, listing] = await Promise.all([
+                resolveServerPath(item.root, item.subPath),
+                listServerMediaNames(item.root, item.subPath),
+              ]);
+              setServerPath(absolute);
+              setServerFileNames(listing);
+            } else {
+              setServerPath(item.path);
+              setServerFileNames([item.name]);
+            }
+          } catch {
+            notify.error('Could not resolve the selected server path');
+          }
+          setServerBrowserOpen(false);
+        }}
+      />
     </Box>
   );
 }

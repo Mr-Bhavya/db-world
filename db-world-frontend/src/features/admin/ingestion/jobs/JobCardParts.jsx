@@ -60,13 +60,13 @@ export function ProgressInfo({ left, right }) {
 }
 
 // Downloaded / Total / Speed / ETA grid — the same at-a-glance readout as the Download Center card.
-export function TransferStats({ downloaded, total, speed, eta, isSmDown }) {
+export function TransferStats({ downloaded, total, speed, eta, isSmDown, paused = false }) {
   const T = useT();
   const cells = [
     ['Downloaded', fmtBytes(downloaded)],
     ['Total', Number(total) > 0 ? fmtBytes(total) : '—'],
-    ['Speed', speed || '—'],
-    ['ETA', eta || '—'],
+    ['Speed', paused ? 'Paused' : (speed || '—')],
+    ['ETA', paused ? 'Paused' : (eta || '—')],
   ];
   return (
     <Box
@@ -94,7 +94,7 @@ export function TransferStats({ downloaded, total, speed, eta, isSmDown }) {
   );
 }
 
-export function StageBar({ step, status }) {
+export function StageBar({ step, status, paused = false }) {
   const T = useT();
   const idx = PIPELINE.indexOf(step);
   const done = status === 'SUCCESS';
@@ -116,6 +116,8 @@ export function StageBar({ step, status }) {
                 borderRadius: 999,
                 bgcolor: isFail
                   ? T.error
+                  : paused && active
+                    ? T.warning
                   : past
                     ? T.success
                     : active
@@ -125,7 +127,7 @@ export function StageBar({ step, status }) {
                 overflow: 'hidden',
               }}
             >
-              {active ? (
+              {active && !paused ? (
                 <Box
                   sx={{
                     position: 'absolute',

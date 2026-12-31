@@ -2,6 +2,9 @@ package com.db.dbworld.app.media.ingestion.service;
 
 import com.db.dbworld.app.media.ingestion.model.FileBrowserItem;
 import com.db.dbworld.config.AppProperties;
+import com.db.dbworld.app.filemanager.location.FileLocationEntity;
+import com.db.dbworld.app.filemanager.location.FileLocationService;
+import com.db.dbworld.app.filemanager.path.PathJail;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Service;
@@ -10,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 /**
@@ -22,6 +26,7 @@ import java.util.stream.Stream;
 public class FileBrowserService {
 
     private final AppProperties runtimeProperties;
+    private final FileLocationService fileLocationService;
 
     private static final List<String> MEDIA_EXTENSIONS = List.of(
             "mkv", "mp4", "avi", "mov", "wmv", "flv", "webm",
@@ -74,6 +79,64 @@ public class FileBrowserService {
                     .map(p -> toItem(p, base))
                     .toList();
         }
+    }
+
+    public String resolveAbsolutePath(String root, String subPath) throws IOException {
+        Path base = resolveRoot(root).toRealPath();
+        Path candidate = subPath == null || subPath.isBlank()
+                ? base
+                : base.resolve(subPath).normalize();
+        if (!candidate.startsWith(base) || !Files.exists(candidate)) {
+            throw new SecurityException("Invalid server path");
+        }
+        Path real = candidate.toRealPath();
+        if (!real.startsWith(base)) throw new SecurityException("Invalid server path");
+        return real.toString();
+    }
+
+    public List<String> listMediaNames(String root, String subPath) throws IOException {
+        Path directory = Path.of(resolveAbsolutePath(root, subPath));
+        if (!Files.isDirectory(directory)) return List.of(directory.getFileName().toString());
+        try (Stream<Path> paths = Files.walk(directory)) {
+            return paths.filter(Files::isRegularFile)
+                    .filter(path -> isMediaOrArchive(path))
+                    .map(path -> path.getFileName().toString())
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .toList();
+        }
+    }
+
+    public List<FileLocationEntity> listUploadLocations() {
+        return fileLocationService.listEnabled().stream()
+                .filter(location -> {
+                    try {
+                        Path base = Path.of(location.getAbsolutePath()).toRealPath();
+                        return isAllowedRoot(base);
+                    } catch (IOException | RuntimeException ignored) {
+                        return false;
+                    }
+                })
+                .toList();
+    }
+
+    public String resolveUploadPath(String locationId, String relativePath) throws IOException {
+        Path base = fileLocationService.resolveBase(locationId).toRealPath();
+        if (!isAllowedRoot(base)) throw new SecurityException("Upload location is not allowed for media ingestion");
+        Path target = PathJail.resolve(base, relativePath).toRealPath();
+        if (!target.startsWith(base)) throw new SecurityException("Invalid uploaded file path");
+        return target.toString();
+    }
+
+    private boolean isAllowedRoot(Path path) {
+        return List.of(runtimeProperties.getStreamPath(), runtimeProperties.getTempPath()).stream()
+                .filter(Objects::nonNull)
+                .anyMatch(root -> {
+                    try {
+                        return path.startsWith(root.toRealPath());
+                    } catch (IOException e) {
+                        return path.startsWith(root.toAbsolutePath().normalize());
+                    }
+                });
     }
 
     private Path resolveRoot(String root) {

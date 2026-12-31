@@ -52,7 +52,7 @@ public class IngestionInputGuard {
         }
         String local = request.getLocalFilePath();
         if (local != null && !local.isBlank()) {
-            request.setLocalFilePath(requireAllowedLocalFile(local).toString());
+            request.setLocalFilePath(requireAllowedLocalPath(local).toString());
         }
     }
 
@@ -112,15 +112,15 @@ public class IngestionInputGuard {
     }
 
     /** Returns the real path of {@code raw} when it is an existing regular file under an allowed root. */
-    public Path requireAllowedLocalFile(String raw) {
+    public Path requireAllowedLocalPath(String raw) {
         Path real;
         try {
             real = Paths.get(raw.trim()).toRealPath();
         } catch (IOException | RuntimeException e) {
             throw new IllegalArgumentException("File not found on server: " + raw);
         }
-        if (!Files.isRegularFile(real)) {
-            throw new IllegalArgumentException("Not a file: " + raw);
+        if (!Files.isRegularFile(real) && !Files.isDirectory(real)) {
+            throw new IllegalArgumentException("Not a file or folder: " + raw);
         }
         for (Path root : allowedRoots()) {
             if (real.startsWith(root)) return real;

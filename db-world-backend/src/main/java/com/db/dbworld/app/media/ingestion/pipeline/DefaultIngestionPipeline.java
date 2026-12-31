@@ -379,7 +379,11 @@ public class DefaultIngestionPipeline implements IngestionPipeline {
     private void maybePrepareArchive(IngestionContext ctx) throws Exception {
         if (ctx.getDownload() == null || ctx.getDownload().getFilePath() == null) return;
         Path file = ctx.getDownload().getFilePath();
-        if (!Files.isRegularFile(file)) return; // directory (torrent pack/playlist) — nothing to unpack
+        if (Files.isDirectory(file)) {
+            prepareDirectoryArchives(ctx, file);
+            return;
+        }
+        if (!Files.isRegularFile(file)) return;
 
         boolean wantExtract = Boolean.TRUE.equals(ctx.getRequest().getExtract()) || isArchive(file);
         if (!wantExtract) return;
@@ -417,6 +421,53 @@ public class DefaultIngestionPipeline implements IngestionPipeline {
             ctx.setArchiveExtracted(true);
             ctx.getTempArtifacts().add(result.getFinalFile()); // extract dir — removed when the job ends
             ctx.log("EXTRACT", "Extraction done — processing extracted files");
+        } finally {
+            if (!parallel) globalProcessingSemaphore.release();
+        }
+    }
+
+    private void prepareDirectoryArchives(IngestionContext ctx, Path directory) throws Exception {
+        List<Path> archives;
+        try (var stream = Files.walk(directory)) {
+            archives = stream.filter(Files::isRegularFile).filter(this::isArchive).sorted().toList();
+        }
+        if (archives.isEmpty()) return;
+
+        ProcessingStrategy extractor = processors.stream()
+                .filter(p -> p.getClass().getSimpleName().toLowerCase().contains("extract"))
+                .findFirst().orElse(null);
+        if (extractor == null) {
+            ctx.logError("EXTRACT", "Archives detected but no extraction strategy is available");
+            return;
+        }
+
+        boolean parallel = ctx.isParallel();
+        if (!parallel && !tryAcquireSlot(globalProcessingSemaphore, ctx, "directory archive extraction slot")) return;
+        try {
+            updateStep(ctx, PipelineStepType.EXTRACT);
+            trackingService.updateProgress(ctx.getJobId(), ProgressSnapshot.processing());
+            Path originalPath = ctx.getDownload().getFilePath();
+            String originalName = ctx.getDownload().getFileName();
+            for (Path archive : archives) {
+                ctx.log("EXTRACT", "Archive found in folder: " + archive.getFileName());
+                ctx.getDownload().setFilePath(archive);
+                ctx.getDownload().setFileName(archive.getFileName().toString());
+                Path ownedTarget = directory.resolve(".ingestion-" + ctx.getJobId()
+                        + "-" + Math.floorMod(archive.toAbsolutePath().hashCode(), 0x7fffffff));
+                ctx.setArchiveExtractionTarget(ownedTarget);
+                ProcessingResult result = extractor.process(ctx);
+                ctx.setArchiveExtractionTarget(null);
+                if (!result.isSuccess()) {
+                    throw new RuntimeException("Extraction failed for " + archive.getFileName()
+                            + ": " + result.getErrorMessage());
+                }
+                if (result.getFinalFile() != null) {
+                    ctx.getTempArtifacts().add(result.getFinalFile());
+                }
+            }
+            ctx.getDownload().setFilePath(originalPath);
+            ctx.getDownload().setFileName(originalName);
+            ctx.setArchiveExtracted(true);
         } finally {
             if (!parallel) globalProcessingSemaphore.release();
         }

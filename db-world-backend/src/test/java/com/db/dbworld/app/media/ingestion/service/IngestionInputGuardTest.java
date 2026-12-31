@@ -64,14 +64,14 @@ class IngestionInputGuardTest {
     }
 
     @Test
-    void rejectsMissingFileAndDirectories() {
+    void rejectsMissingPathButAllowsFoldersInsideRoots() {
         IngestionRequest missing = new IngestionRequest();
         missing.setLocalFilePath(stream.resolve("nope.mkv").toString());
         assertThatThrownBy(() -> guard.validate(missing)).isInstanceOf(IllegalArgumentException.class);
 
-        IngestionRequest dir = new IngestionRequest();
-        dir.setLocalFilePath(stream.toString());
-        assertThatThrownBy(() -> guard.validate(dir)).isInstanceOf(IllegalArgumentException.class);
+        IngestionRequest directory = new IngestionRequest();
+        directory.setLocalFilePath(stream.toString());
+        assertThatCode(() -> guard.validate(directory)).doesNotThrowAnyException();
     }
 
     @Test

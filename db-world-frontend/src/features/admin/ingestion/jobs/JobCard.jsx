@@ -36,6 +36,7 @@ import { FileBreakdown, SingleFileSteps } from './FileBreakdown';
 import { MetaChip, ProgressInfo, StageBar, TransferStats } from './JobCardParts';
 import { LogPanel } from './LogPanel';
 import LogViewerDrawer from './LogViewerDrawer';
+import JobInfoDialog from './JobInfoDialog';
 import { TrackReviewBanner } from './TrackReviewBanner';
 import { PHASE_CFG, SOURCE_ICONS, safeDisplayName, timeAgo } from './jobCardConfig';
 
@@ -56,6 +57,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState(false);
   const [trackDlgOpen, setTrackDlgOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const {
     jobId,
@@ -68,6 +70,8 @@ function JobCardComponent({ job, queuePosition = 0 }) {
     failReason,
     startTime,
     elapsedMs,
+    pausedMs,
+    pausedForMs,
     recordId,
     recordName,
     files,
@@ -78,7 +82,8 @@ function JobCardComponent({ job, queuePosition = 0 }) {
 
   const SourceIcon = SOURCE_ICONS[sourceType] ?? Http;
   const isTerminal = ['SUCCESS', 'FAILED', 'CANCELLED'].includes(status);
-  const isActive = !isTerminal && status !== 'PAUSED';
+  const isActive = !isTerminal;
+  const isPaused = status === 'PAUSED' || progress?.phase === 'aria2-paused';
 
   // The chip shows the CURRENT phase (one label + colour + icon). QUEUED/STARTED/PAUSED/AWAITING and
   // terminal states map straight through; while active the phase comes from the step (never a stale
@@ -140,7 +145,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
     // through as a full bar; show indeterminate until real extraction progress arrives.
     : (isExtract && progress?.phase !== 'processing' ? 0 : pct);
 
-  const showStats = isDownload && Number(progress?.downloaded) > 0;
+  const showStats = (isDownload || isPaused) && Number(progress?.downloaded) > 0;
 
   const progressLeft = useMemo(() => {
     // The phase word lives in the status chip now — here we show only the OVERALL metric so the two
@@ -184,11 +189,13 @@ function JobCardComponent({ job, queuePosition = 0 }) {
   const footerTime = useMemo(() => {
     return [
       timeAgo(startTime),
-      elapsedMs > 0 ? `${fmtDurationMs(elapsedMs)}${isTerminal ? ' total' : ''}` : null,
+      elapsedMs > 0 ? `${fmtDurationMs(elapsedMs)} active` : null,
+      isPaused && pausedForMs > 0 ? `${fmtDurationMs(pausedForMs)} paused` : null,
+      !isPaused && pausedMs > 0 ? `${fmtDurationMs(pausedMs)} paused total` : null,
     ]
       .filter(Boolean)
       .join(' · ');
-  }, [startTime, elapsedMs, isTerminal]);
+  }, [startTime, elapsedMs, isPaused, pausedMs, pausedForMs]);
 
   const borderColor = useMemo(() => {
     if (status === 'FAILED') return alpha(T.error, 0.5);
@@ -357,7 +364,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
             </Stack>
 
             {/* Stage bar */}
-            <StageBar step={step} status={status} />
+            <StageBar step={step} status={status} paused={isPaused} />
 
             {/* Meta row */}
             <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
@@ -395,12 +402,15 @@ function JobCardComponent({ job, queuePosition = 0 }) {
                 <ProgressInfo left={progressLeft} right={progressRight} />
 
                 <LinearProgress
-                  variant={isMerging || mainPct === 0 ? 'indeterminate' : 'determinate'}
+                  variant={!isPaused && (isMerging || mainPct === 0) ? 'indeterminate' : 'determinate'}
                   value={mainPct}
                   sx={{
                     height: isSmDown ? 5 : 6,
                     borderRadius: 999,
                     bgcolor: alpha(theme.palette.primary.main, 0.08),
+                    '& .MuiLinearProgress-bar': {
+                      backgroundColor: isPaused ? theme.palette.warning.main : undefined,
+                    },
                   }}
                 />
                 {showStats ? (
@@ -409,11 +419,12 @@ function JobCardComponent({ job, queuePosition = 0 }) {
                     total={progress?.total}
                     speed={speed}
                     eta={eta}
+                    paused={isPaused}
                     isSmDown={isSmDown}
                   />
                 ) : null}
               </Box>
-            ) : isActive && status !== 'QUEUED' && status !== 'AWAITING_INPUT' ? (
+            ) : isActive && !isPaused && status !== 'QUEUED' && status !== 'AWAITING_INPUT' ? (
               <LinearProgress
                 variant="indeterminate"
                 sx={{
@@ -481,6 +492,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
               logOpen={logOpen}
               onToggleLogs={toggleLogs}
               onCopyUrl={handleCopyUrl}
+              onOpenInfo={() => setInfoOpen(true)}
               hasUri={!!uri}
               job={job}
               compact={isVeryNarrow}
@@ -515,6 +527,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
         open={logViewerOpen}
         onClose={() => setLogViewerOpen(false)}
       />
+      <JobInfoDialog job={job} open={infoOpen} onClose={() => setInfoOpen(false)} />
     </motion.div>
   );
 }

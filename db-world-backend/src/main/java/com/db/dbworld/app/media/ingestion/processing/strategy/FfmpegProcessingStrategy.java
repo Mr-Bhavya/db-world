@@ -525,14 +525,25 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
         Path tempDir = fileStorageService.resolveTempDir(ctx);
         Files.createDirectories(tempDir);
 
-        if (sourceFile.toAbsolutePath().normalize().startsWith(tempDir.toAbsolutePath().normalize())) {
+        boolean localSource = ctx.getRequest().getLocalFilePath() != null;
+        if (!localSource
+                && sourceFile.toAbsolutePath().normalize().startsWith(tempDir.toAbsolutePath().normalize())) {
             return sourceFile;
         }
 
-        Path staged = tempDir.resolve(sourceFile.getFileName().toString());
+        Path stagedRoot = localSource ? tempDir.resolve("source-copy") : tempDir;
+        Files.createDirectories(stagedRoot);
+        Path staged = stagedRoot.resolve(sourceFile.getFileName().toString());
+        if (sourceFile.toAbsolutePath().normalize().equals(staged.toAbsolutePath().normalize())) {
+            staged = stagedRoot.resolve("copy-" + sourceFile.getFileName());
+        }
         ctx.log("FFMPEG", "Staging in temp: " + sourceFile.getFileName() + " → " + tempDir);
         try {
-            Files.move(sourceFile, staged, StandardCopyOption.REPLACE_EXISTING);
+            if (localSource) {
+                Files.copy(sourceFile, staged, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                Files.move(sourceFile, staged, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             throw new IOException("Failed to stage " + sourceFile.getFileName() + " to temp: " + e.getMessage(), e);
         }

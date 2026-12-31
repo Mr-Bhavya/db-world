@@ -35,6 +35,19 @@ public class FileLocationService {
                 repo.save(e);
                 log.info("Seeded default file manager location at {}", e.getAbsolutePath());
             }
+            Path temp = props.getTempPath().toAbsolutePath().normalize();
+            if (!Files.isDirectory(temp)) return;
+            String normalizedTemp = temp.toString();
+            if (!repo.existsByAbsolutePath(normalizedTemp)) {
+                FileLocationEntity upload = FileLocationEntity.builder()
+                        .label("Ingestion uploads")
+                        .absolutePath(normalizedTemp)
+                        .enabled(true)
+                        .sortOrder(10)
+                        .build();
+                repo.save(upload);
+                log.info("Seeded ingestion upload location at {}", normalizedTemp);
+            }
         } catch (Exception ex) {
             log.warn("File manager location seeding skipped: {}", ex.getMessage());
         }

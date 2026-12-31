@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Repository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 
@@ -28,6 +29,7 @@ import java.time.Instant;
 public class JpaIngestionRepository implements IngestionRepository {
 
     private final IngestionJobRepository jobRepository;
+    private final ObjectMapper objectMapper;
 
     @Override
     public void save(IngestionContext context) {
@@ -53,6 +55,16 @@ public class JpaIngestionRepository implements IngestionRepository {
                 entity.setVideoQuality(context.getRequest().getVideoQuality());
                 entity.setExtract(context.getRequest().getExtract());
                 entity.setRename(context.getRequest().getRename());
+                entity.setAllowDuplicate(context.getRequest().getAllowDuplicate());
+                entity.setReviewTracks(context.getRequest().getReviewTracks());
+                entity.setExpectedSize(context.getRequest().getExpectedSize());
+                entity.setLocalFilePath(context.getRequest().getLocalFilePath());
+                entity.setPlaylistItemCount(context.getRequest().getPlaylistItems() != null
+                        ? context.getRequest().getPlaylistItems().size() : 0);
+                if (context.getRequest().getPlaylistItems() != null) {
+                    entity.setPlaylistItemsJson(objectMapper.writeValueAsString(
+                            context.getRequest().getPlaylistItems()));
+                }
             }
 
             if (context.getProcessing() != null && context.getProcessing().getFinalFile() != null) {

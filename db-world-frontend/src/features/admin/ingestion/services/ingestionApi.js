@@ -81,6 +81,11 @@ export const getJobStatus = async () => {
   return res.data;
 };
 
+export const getJobDetails = async (jobId) => {
+  const res = await axiosInstance.get(`/api/ingestion/${jobId}/details`);
+  return res.data?.data ?? res.data;
+};
+
 export const getQueueStatus = async () => {
   const res = await axiosInstance.get('/api/ingestion/queue');
   return res.data;
@@ -128,6 +133,32 @@ export const browseFiles = async (root, subPath = '') => {
     params: { root, subPath },
   });
   return res.data;
+};
+
+export const resolveServerPath = async (root, subPath = '') => {
+  const res = await axiosInstance.get('/api/ingestion/files/resolve', {
+    params: { root, subPath },
+  });
+  return res.data?.data ?? res.data;
+};
+
+export const listServerMediaNames = async (root, subPath = '') => {
+  const res = await axiosInstance.get('/api/ingestion/files/media-names', {
+    params: { root, subPath },
+  });
+  return res.data?.data ?? res.data ?? [];
+};
+
+export const getIngestionUploadLocations = async () => {
+  const res = await axiosInstance.get('/api/ingestion/files/upload-locations');
+  return res.data?.data ?? res.data ?? [];
+};
+
+export const resolveUploadedFilePath = async (locationId, path) => {
+  const res = await axiosInstance.get('/api/ingestion/files/resolve-upload', {
+    params: { locationId, path },
+  });
+  return res.data?.data ?? res.data;
 };
 
 // ── Link existing file ────────────────────────────────────────────────────────

@@ -5,7 +5,6 @@ import {
   DownloadingRounded,
   HistoryRounded,
   LinkOffRounded,
-  DriveFileMoveRounded,
   WifiRounded,
   WifiOffRounded,
   SyncRounded,
@@ -25,11 +24,12 @@ import IngestionForm from './form/IngestionForm';
 import JobList from './jobs/JobList';
 import JobHistory from './history/JobHistory';
 import UnassignedFiles from './files/UnassignedFiles';
-import LinkFileForm from './files/LinkFileForm';
+import UploadTray from '@features/admin/filemanager/components/UploadTray';
+import { useUploadManager } from '@features/admin/filemanager/upload/useUploadManager';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tabs (index-based — the store keeps a numeric activeTab). Icons are Rounded
-// variants that match each function: add / download / history / unlink / move.
+// variants that match each function: add / download / history / unassigned.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const TABS = [
@@ -37,7 +37,6 @@ const TABS = [
   { label: 'Live Jobs', Icon: DownloadingRounded, id: 'live' },
   { label: 'History', Icon: HistoryRounded, id: 'history' },
   { label: 'Unassigned', Icon: LinkOffRounded, id: 'unassigned' },
-  { label: 'Link File', Icon: DriveFileMoveRounded, id: 'link-file' },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -104,6 +103,7 @@ const WsStatusChip = memo(function WsStatusChip() {
 
 export default function IngestionPage() {
   useIngestionWS();
+  const uploadManager = useUploadManager();
 
   const T = useT();
 
@@ -126,7 +126,6 @@ export default function IngestionPage() {
       <JobList key="live" />,
       <JobHistory key="history" />,
       <UnassignedFiles key="unassigned" />,
-      <LinkFileForm key="link-file" />,
     ],
     [setActiveTab]
   );
@@ -134,7 +133,7 @@ export default function IngestionPage() {
   return (
     <AdminPage
       title="Media Ingestion"
-      subtitle="Download, process, enrich, link and track ingestion jobs"
+      subtitle="Download, upload, process, enrich and track media jobs"
       icon={DownloadingRounded}
       actions={<WsStatusChip />}
       maxWidth={1440}
@@ -198,6 +197,13 @@ export default function IngestionPage() {
           ))}
         </Tabs>
       </StickyBar>
+      <UploadTray
+        raised
+        onPause={uploadManager.pause}
+        onResume={uploadManager.resume}
+        onCancel={uploadManager.cancel}
+        onRetry={uploadManager.retry}
+      />
 
       {/* Tab content (swipe-navigable) — children render their own cards, so this
           panel adds no card frame or heavy padding (avoids card-in-card). */}

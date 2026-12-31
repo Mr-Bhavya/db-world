@@ -23,6 +23,7 @@ import {
   SpeedRounded as Speed,
   SyncRounded as Sync,
   WifiOffRounded as WifiOff,
+  SubtitlesRounded as NeedsAction,
 } from '@mui/icons-material';
 import { AnimatePresence, motion } from 'framer-motion';
 
@@ -44,6 +45,7 @@ const GROUPS = [
   { key: 'active', label: 'Active', Icon: PlayArrow, statuses: ['STARTED', 'DOWNLOADING', 'PROCESSING'] },
   { key: 'queued', label: 'Queued', Icon: Queue, statuses: ['QUEUED'] },
   { key: 'paused', label: 'Paused', Icon: Pause, statuses: ['PAUSED'] },
+  { key: 'needsAction', label: 'Needs action', Icon: NeedsAction, statuses: ['AWAITING_INPUT'] },
   { key: 'completed', label: 'Done', Icon: CheckCircle, statuses: ['SUCCESS'] },
   { key: 'failed', label: 'Failed', Icon: ErrorIcon, statuses: ['FAILED', 'CANCELLED'] },
 ];
@@ -54,9 +56,10 @@ const STATUS_ORDER = {
   STARTED: 2,
   QUEUED: 3,
   PAUSED: 4,
-  SUCCESS: 5,
-  FAILED: 6,
-  CANCELLED: 7,
+  AWAITING_INPUT: 5,
+  SUCCESS: 6,
+  FAILED: 7,
+  CANCELLED: 8,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -262,6 +265,7 @@ export default function JobList() {
 
   const jobs = useIngestionStore((s) => s.jobs);
   const wsStatus = useIngestionStore((s) => s.wsStatus);
+  const lastUpdated = useIngestionStore((s) => s.lastUpdated);
   const isInitialLoad = useIngestionStore((s) => s.lastUpdated === null) && wsStatus !== 'error';
   const [filter, setFilter] = useState('all');
 
@@ -273,6 +277,7 @@ export default function JobList() {
       active: 0,
       queued: 0,
       paused: 0,
+      needsAction: 0,
       completed: 0,
       failed: 0,
     };
@@ -283,6 +288,7 @@ export default function JobList() {
       if (['STARTED', 'DOWNLOADING', 'PROCESSING'].includes(status)) counts.active += 1;
       else if (status === 'QUEUED') counts.queued += 1;
       else if (status === 'PAUSED') counts.paused += 1;
+      else if (status === 'AWAITING_INPUT') counts.needsAction += 1;
       else if (status === 'SUCCESS') counts.completed += 1;
       else if (['FAILED', 'CANCELLED'].includes(status)) counts.failed += 1;
     });
@@ -343,6 +349,12 @@ export default function JobList() {
             />
           ) : null}
         </Stack>
+        {wsStatus !== 'connected' && lastUpdated ? (
+          <Alert severity="warning" variant="outlined" sx={{ borderRadius: 2 }}>
+            Live connection {wsStatus === 'connecting' ? 'is reconnecting' : 'is unavailable'}. Showing the last snapshot
+            from {Math.max(0, Math.round((Date.now() - lastUpdated) / 1000))}s ago.
+          </Alert>
+        ) : null}
 
         {/* Jobs — skeleton until the first live snapshot arrives */}
         {isInitialLoad ? (

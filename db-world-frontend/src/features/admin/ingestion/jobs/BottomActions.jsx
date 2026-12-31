@@ -1,12 +1,13 @@
 import React from 'react';
 import { Box, IconButton, Stack, Tooltip, Button } from '@mui/material';
-import { ContentCopy, ExpandLess, ExpandMore } from '@mui/icons-material';
+import { ContentCopy, ExpandLess, ExpandMore, InfoOutlined } from '@mui/icons-material';
 import JobActions from './JobActions';
 
 export function BottomActions({
   logOpen,
   onToggleLogs,
   onCopyUrl,
+  onOpenInfo,
   hasUri,
   job,
   compact,
@@ -32,6 +33,11 @@ export function BottomActions({
           {logOpen ? <ExpandLess sx={{ fontSize: 18 }} /> : <ExpandMore sx={{ fontSize: 18 }} />}
         </IconButton>
       </Tooltip>
+      <Tooltip title="Job info">
+        <IconButton size="small" onClick={onOpenInfo} sx={iconSx} aria-label="Open job information">
+          <InfoOutlined sx={{ fontSize: 18 }} />
+        </IconButton>
+      </Tooltip>
       {hasUri ? (
         <Tooltip title="Copy source URL">
           <IconButton size="small" onClick={onCopyUrl} sx={iconSx} aria-label="Copy source URL">
@@ -51,6 +57,9 @@ export function BottomActions({
         sx={pillSx}
       >
         {logOpen ? 'Hide Logs' : 'Logs'}
+      </Button>
+      <Button size="small" variant="text" startIcon={<InfoOutlined fontSize="small" />} onClick={onOpenInfo} sx={pillSx}>
+        Info
       </Button>
       {hasUri ? (
         <Button size="small" variant="text" startIcon={<ContentCopy fontSize="small" />} onClick={onCopyUrl} sx={pillSx}>

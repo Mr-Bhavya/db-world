@@ -46,6 +46,11 @@ public class JobParamsDto {
 
     private Boolean extract;
     private Boolean rename;
+    private Boolean allowDuplicate;
+    private Boolean reviewTracks;
+    private Long expectedSize;
+    private String localFilePath;
+    private Integer playlistItemCount;
 
     /** Custom output filename — only populated when {@link #rename} is true. */
     private String fileName;

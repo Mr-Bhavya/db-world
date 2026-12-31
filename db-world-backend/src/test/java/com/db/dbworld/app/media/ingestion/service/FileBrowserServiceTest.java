@@ -2,6 +2,7 @@ package com.db.dbworld.app.media.ingestion.service;
 
 import com.db.dbworld.app.media.ingestion.model.FileBrowserItem;
 import com.db.dbworld.config.AppProperties;
+import com.db.dbworld.app.filemanager.location.FileLocationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,7 +28,7 @@ class FileBrowserServiceTest {
     void setUp() {
         AppProperties props = mock(AppProperties.class);
         when(props.getStreamPath()).thenReturn(stream);
-        service = new FileBrowserService(props);
+        service = new FileBrowserService(props, mock(FileLocationService.class));
     }
 
     @Test

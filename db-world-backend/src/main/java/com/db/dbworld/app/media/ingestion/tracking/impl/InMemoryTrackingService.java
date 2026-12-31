@@ -51,6 +51,15 @@ public class InMemoryTrackingService implements TrackingService {
         if (current == newStatus) return;
 
         if (stateMachine.canTransition(current, newStatus) || newStatus == MirrorStatus.CANCELLED) {
+            long now = System.currentTimeMillis();
+            if (newStatus == MirrorStatus.PAUSED && state.pausedAt == null) {
+                state.pausedAt = now;
+            } else if (current == MirrorStatus.PAUSED && newStatus != MirrorStatus.PAUSED) {
+                if (state.pausedAt != null) {
+                    state.totalPausedMs += Math.max(0L, now - state.pausedAt);
+                    state.pausedAt = null;
+                }
+            }
             state.status.set(newStatus);
             state.logCollector.info(newStatus.name(), "Status → " + newStatus);
             if (isTerminal(newStatus)) {
@@ -243,6 +252,7 @@ public class InMemoryTrackingService implements TrackingService {
         state.uri        = uri;
         state.recordId   = recordId;
         state.recordName = recordName;
+        if (status == MirrorStatus.PAUSED) state.pausedAt = System.currentTimeMillis();
         jobs.put(jobId, state);
         log.info("[{}] Restored to tracking map (status={})", jobId, status);
     }
@@ -290,11 +300,17 @@ public class InMemoryTrackingService implements TrackingService {
         if (state.recordName != null) map.put("recordName", state.recordName);
         map.put("startTime",  state.startTime);
 
-        // Freeze elapsed at completion time so the frontend timer stops incrementing
-        long elapsed = state.finishedAt != null
-                ? state.finishedAt - state.startTime
-                : System.currentTimeMillis() - state.startTime;
-        map.put("elapsedMs", elapsed);
+        long now = System.currentTimeMillis();
+        long wallElapsed = (state.finishedAt != null ? state.finishedAt : now) - state.startTime;
+        long currentPause = state.pausedAt != null
+                ? Math.max(0L, (state.finishedAt != null ? state.finishedAt : now) - state.pausedAt)
+                : 0L;
+        long pausedMs = state.totalPausedMs + currentPause;
+        map.put("elapsedMs", Math.max(0L, wallElapsed - pausedMs));
+        map.put("wallTimeMs", Math.max(0L, wallElapsed));
+        map.put("pausedMs", pausedMs);
+        map.put("pausedForMs", currentPause);
+        map.put("lastUpdatedAt", now);
 
         if (state.failReason != null) map.put("failReason", state.failReason);
 
@@ -357,9 +373,10 @@ public class InMemoryTrackingService implements TrackingService {
     // ──────────────────────────────────────────────────────────────────────────
 
     private static class JobState {
-        final String  jobId;
         final long    startTime;
         volatile Long finishedAt;
+        volatile Long pausedAt;
+        volatile long totalPausedMs;
 
         final AtomicReference<MirrorStatus>     status   = new AtomicReference<>(MirrorStatus.QUEUED);
         final AtomicReference<PipelineStepType> step     = new AtomicReference<>();
@@ -383,12 +400,10 @@ public class InMemoryTrackingService implements TrackingService {
         }
 
         JobState(String jobId) {
-            this.jobId     = jobId;
             this.startTime = System.currentTimeMillis();
         }
 
         JobState(String jobId, long startTime) {
-            this.jobId     = jobId;
             this.startTime = startTime;
         }
     }

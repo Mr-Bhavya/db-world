@@ -2,6 +2,7 @@ package com.db.dbworld.app.media.ingestion.controller;
 
 import com.db.dbworld.app.cinema.catalog.dto.RecordAutocompleteDto;
 import com.db.dbworld.app.cinema.catalog.repository.RecordRepository;
+import com.db.dbworld.app.filemanager.mapper.FileMetadataMapper;
 import com.db.dbworld.app.media.aria2.Aria2RpcService;
 import com.db.dbworld.app.media.ingestion.entity.IngestionJobEntity;
 import com.db.dbworld.app.media.ingestion.model.*;
@@ -20,6 +21,8 @@ import com.db.dbworld.app.media.ingestion.tracking.TrackReviewCoordinator;
 import com.db.dbworld.app.media.ingestion.tracking.TrackingService;
 import com.db.dbworld.api.response.ApiResponse;
 import com.db.dbworld.config.AppConstants;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.data.domain.Sort;
@@ -75,6 +78,7 @@ public class IngestionController {
     private final IngestionDownloadQueue downloadQueue;
     private final IngestionInputGuard    inputGuard;
     private final IngestionQueueStatusService queueStatusService;
+    private final ObjectMapper objectMapper;
 
     public IngestionController(
             IngestionPipeline      pipeline,
@@ -89,7 +93,8 @@ public class IngestionController {
             TrackReviewCoordinator trackReviewCoordinator,
             IngestionDownloadQueue downloadQueue,
             IngestionInputGuard    inputGuard,
-            IngestionQueueStatusService queueStatusService
+            IngestionQueueStatusService queueStatusService,
+            ObjectMapper objectMapper
     ) {
         this.pipeline                = pipeline;
         this.trackingService         = trackingService;
@@ -104,6 +109,7 @@ public class IngestionController {
         this.downloadQueue           = downloadQueue;
         this.inputGuard              = inputGuard;
         this.queueStatusService      = queueStatusService;
+        this.objectMapper            = objectMapper;
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -202,6 +208,7 @@ public class IngestionController {
         try {
             aria2RpcService.pause(gid.get());
             trackingService.updateStatus(jobId, MirrorStatus.PAUSED);
+            persistStatus(jobId, MirrorStatus.PAUSED);
             log.info("[{}] Paused (GID: {})", jobId, gid.get());
             return ApiResponse.success("Job " + jobId + " paused (GID: " + gid.get() + ")");
         } catch (Exception e) {
@@ -231,12 +238,20 @@ public class IngestionController {
         try {
             aria2RpcService.unpause(gid.get());
             trackingService.updateStatus(jobId, MirrorStatus.DOWNLOADING);
+            persistStatus(jobId, MirrorStatus.DOWNLOADING);
             log.info("[{}] Resumed (GID: {})", jobId, gid.get());
             return ApiResponse.success("Job " + jobId + " resumed (GID: " + gid.get() + ")");
         } catch (Exception e) {
             log.error("[{}] Resume failed", jobId, e);
             return ApiResponse.error(500, "Resume failed: " + e.getMessage());
         }
+    }
+
+    private void persistStatus(String jobId, MirrorStatus status) {
+        jobRepository.findById(jobId).ifPresent(job -> {
+            job.setStatus(status);
+            jobRepository.save(job);
+        });
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -273,7 +288,7 @@ public class IngestionController {
         // rerun: use the edited body but backfill any secrets the params snapshot can't echo
         // (passwords, .torrent bytes) so protected sources still rerun without re-typing them.
         boolean edited = overrides != null;
-        IngestionRequest toRun = edited ? overrides : original;
+        IngestionRequest toRun = edited ? mergeRerunRequest(original, overrides) : original;
         if (edited) backfillSecrets(toRun, original);
         try {
             inputGuard.validate(toRun);
@@ -298,6 +313,36 @@ public class IngestionController {
             edited.setUri(original.getUri());
             edited.setLocalFilePath(original.getLocalFilePath());
         }
+
+    }
+
+    private IngestionRequest mergeRerunRequest(IngestionRequest original, IngestionRequest overrides) {
+        IngestionRequest merged = cloneRequest(original, original.getUri());
+        if (overrides.getUri() != null) merged.setUri(overrides.getUri());
+        if (overrides.getUris() != null) merged.setUris(overrides.getUris());
+        if (overrides.getLocalFilePath() != null) merged.setLocalFilePath(overrides.getLocalFilePath());
+        if (overrides.getFolderName() != null) merged.setFolderName(overrides.getFolderName());
+        if (overrides.getFileName() != null) merged.setFileName(overrides.getFileName());
+        if (overrides.getExpectedSize() != null) merged.setExpectedSize(overrides.getExpectedSize());
+        merged.setRecordId(overrides.getRecordId());
+        merged.setSeason(overrides.getSeason());
+        merged.setEpisode(overrides.getEpisode());
+        if (overrides.getExtract() != null) merged.setExtract(overrides.getExtract());
+        if (overrides.getExtractPassword() != null) merged.setExtractPassword(overrides.getExtractPassword());
+        if (overrides.getRename() != null) merged.setRename(overrides.getRename());
+        if (overrides.getAllowDuplicate() != null) merged.setAllowDuplicate(overrides.getAllowDuplicate());
+        if (overrides.getUrlProtected() != null) merged.setUrlProtected(overrides.getUrlProtected());
+        if (overrides.getUsername() != null) merged.setUsername(overrides.getUsername());
+        if (overrides.getPassword() != null) merged.setPassword(overrides.getPassword());
+        if (overrides.getVideoITag() != null) merged.setVideoITag(overrides.getVideoITag());
+        if (overrides.getAudioITag() != null) merged.setAudioITag(overrides.getAudioITag());
+        if (overrides.getOnlyAudio() != null) merged.setOnlyAudio(overrides.getOnlyAudio());
+        if (overrides.getVideoQuality() != null) merged.setVideoQuality(overrides.getVideoQuality());
+        if (overrides.getReviewTracks() != null) merged.setReviewTracks(overrides.getReviewTracks());
+        if (overrides.getTrackFilter() != null) merged.setTrackFilter(overrides.getTrackFilter());
+        if (overrides.getPlaylistItems() != null) merged.setPlaylistItems(overrides.getPlaylistItems());
+        if (overrides.getTorrentBase64() != null) merged.setTorrentBase64(overrides.getTorrentBase64());
+        return merged;
     }
 
     private static boolean isBlank(String s) { return s == null || s.isBlank(); }
@@ -318,7 +363,8 @@ public class IngestionController {
             return ApiResponse.success(toParamsDto(stored.get()));
         }
         return jobRepository.findById(jobId)
-                .map(e -> ApiResponse.success(toParamsDto(reconstructRequest(e))))
+                .map(e -> ApiResponse.success(toParamsDto(
+                        reconstructRequest(e), entityPlaylistCount(e))))
                 .orElse(ApiResponse.error(404,
                         "Job " + jobId + " not found in store or DB", (JobParamsDto) null));
     }
@@ -425,6 +471,58 @@ public class IngestionController {
     @GetMapping("/status")
     public ApiResponse<Object> getAllStatus() {
         return ApiResponse.success(trackingService.getAll());
+    }
+
+    @GetMapping("/{jobId}/details")
+    public ApiResponse<Map<String, Object>> getJobDetails(@PathVariable String jobId) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        Object live = trackingService.getAll().get(jobId);
+        if (live != null) details.put("live", live);
+        if (trackingService.hasJob(jobId)) {
+            details.put("timeline", trackingService.getLogCollector(jobId).getEvents().stream()
+                    .limit(80)
+                    .map(event -> Map.of(
+                            "timestamp", event.timestamp(),
+                            "level", event.level(),
+                            "step", event.step(),
+                            "message", event.message()
+                    ))
+                    .toList());
+        }
+
+        Optional<IngestionRequest> request = jobStore.getRequest(jobId);
+        if (request.isPresent()) {
+            details.put("params", toParamsDto(request.get()));
+        } else {
+            jobRepository.findById(jobId).ifPresent(entity -> {
+                details.put("params", toParamsDto(
+                        reconstructRequest(entity), entityPlaylistCount(entity)));
+                Map<String, Object> persisted = new LinkedHashMap<>();
+                persisted.put("startedAt", entity.getStartedAt());
+                persisted.put("updatedAt", entity.getUpdatedAt());
+                persisted.put("completedAt", entity.getCompletedAt());
+                persisted.put("downloadedBytes", Objects.requireNonNullElse(entity.getDownloadedBytes(), 0L));
+                persisted.put("totalBytes", Objects.requireNonNullElse(entity.getTotalBytes(), 0L));
+                details.put("persisted", persisted);
+            });
+        }
+        jobStore.getGid(jobId).ifPresent(gid -> details.put("gid", gid));
+
+        var queue = queueStatusService.snapshot();
+        int queuePosition = queue.waiting().indexOf(jobId);
+        if (jobId.equals(queue.slotJobId())) details.put("queuePosition", 0);
+        else if (queuePosition >= 0) details.put("queuePosition", queuePosition + 1);
+        details.put("queue", Map.of(
+                "waitingCount", queue.waiting().size(),
+                "parallelCount", queue.parallelCount(),
+                "aria2Online", queue.aria2().online()
+        ));
+
+        if (details.isEmpty() || (!details.containsKey("live") && !details.containsKey("params"))) {
+            return ApiResponse.error(404, "Job " + jobId + " not found",
+                    (Map<String, Object>) null);
+        }
+        return ApiResponse.success(details);
     }
 
     /** Download-slot occupancy, FIFO order, aria2 throughput and free disk — polled by the queue bar. */
@@ -613,6 +711,63 @@ public class IngestionController {
             log.error("File browser error root={} subPath={}", root, subPath, e);
             return ApiResponse.error(500, e.getMessage(), (java.util.List<FileBrowserItem>) null);
         }
+
+    }
+
+    @GetMapping("/files/resolve")
+    public ApiResponse<String> resolveServerPath(
+            @RequestParam String root,
+            @RequestParam(required = false, defaultValue = "") String subPath
+    ) {
+        try {
+            return ApiResponse.success("Path resolved",
+                    fileBrowserService.resolveAbsolutePath(root, subPath));
+        } catch (SecurityException | IllegalArgumentException e) {
+            return ApiResponse.error(400, e.getMessage(), (String) null);
+        } catch (Exception e) {
+            return ApiResponse.error(500, e.getMessage(), (String) null);
+        }
+
+    }
+
+    @GetMapping("/files/upload-locations")
+    public ApiResponse<List<?>> getUploadLocations() {
+        try {
+            return ApiResponse.success(fileBrowserService.listUploadLocations().stream()
+                    .map(FileMetadataMapper::toLocationDto)
+                    .toList());
+        } catch (Exception e) {
+            return ApiResponse.error(500, e.getMessage(), (List<?>) null);
+        }
+    }
+
+    @GetMapping("/files/media-names")
+    public ApiResponse<List<String>> listMediaNames(
+            @RequestParam String root,
+            @RequestParam(required = false, defaultValue = "") String subPath
+    ) {
+        try {
+            return ApiResponse.success(fileBrowserService.listMediaNames(root, subPath));
+        } catch (SecurityException | IllegalArgumentException e) {
+            return ApiResponse.error(400, e.getMessage(), (List<String>) null);
+        } catch (Exception e) {
+            return ApiResponse.error(500, e.getMessage(), (List<String>) null);
+        }
+    }
+
+    @GetMapping("/files/resolve-upload")
+    public ApiResponse<String> resolveUploadPath(
+            @RequestParam String locationId,
+            @RequestParam String path
+    ) {
+        try {
+            return ApiResponse.success("Upload path resolved",
+                    fileBrowserService.resolveUploadPath(locationId, path));
+        } catch (SecurityException | IllegalArgumentException e) {
+            return ApiResponse.error(400, e.getMessage(), (String) null);
+        } catch (Exception e) {
+            return ApiResponse.error(500, e.getMessage(), (String) null);
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -703,6 +858,7 @@ public class IngestionController {
         r.setExtract(Boolean.TRUE.equals(base.getExtract()));
         r.setExtractPassword(base.getExtractPassword());
         r.setRename(Boolean.TRUE.equals(base.getRename()));
+        r.setAllowDuplicate(Boolean.TRUE.equals(base.getAllowDuplicate()));
         r.setVideoITag(base.getVideoITag());
         r.setAudioITag(base.getAudioITag());
         r.setOnlyAudio(Boolean.TRUE.equals(base.getOnlyAudio()));
@@ -734,6 +890,18 @@ public class IngestionController {
         r.setVideoQuality(entity.getVideoQuality());
         r.setExtract(Boolean.TRUE.equals(entity.getExtract()));
         r.setRename(Boolean.TRUE.equals(entity.getRename()));
+        r.setAllowDuplicate(entity.getAllowDuplicate());
+        r.setReviewTracks(entity.getReviewTracks());
+        r.setExpectedSize(entity.getExpectedSize());
+        r.setLocalFilePath(entity.getLocalFilePath());
+        if (entity.getPlaylistItemsJson() != null && !entity.getPlaylistItemsJson().isBlank()) {
+            try {
+                r.setPlaylistItems(objectMapper.readValue(
+                        entity.getPlaylistItemsJson(), new TypeReference<List<PlaylistItem>>() {}));
+            } catch (Exception e) {
+                log.warn("Failed to restore playlist for job {}: {}", entity.getJobId(), e.getMessage());
+            }
+        }
         return r;
     }
 
@@ -743,6 +911,10 @@ public class IngestionController {
      * Secrets (URL / archive passwords) are never echoed back.
      */
     private JobParamsDto toParamsDto(IngestionRequest r) {
+        return toParamsDto(r, r.getPlaylistItems() != null ? r.getPlaylistItems().size() : 0);
+    }
+
+    private JobParamsDto toParamsDto(IngestionRequest r, int playlistItemCount) {
         RecordAutocompleteDto record = r.getRecordId() != null
                 ? recordRepository.findAutocompleteById(r.getRecordId()).orElse(null)
                 : null;
@@ -760,9 +932,18 @@ public class IngestionController {
                 .videoQuality(r.getVideoQuality())
                 .extract(Boolean.TRUE.equals(r.getExtract()))
                 .rename(rename)
+                .allowDuplicate(r.getAllowDuplicate())
+                .reviewTracks(r.getReviewTracks())
+                .expectedSize(r.getExpectedSize())
+                .localFilePath(r.getLocalFilePath())
+                .playlistItemCount(playlistItemCount)
                 .fileName(rename ? r.getFileName() : null)
                 .urlProtected(Boolean.TRUE.equals(r.getUrlProtected()))
                 .username(r.getUsername())
                 .build();
+    }
+
+    private static int entityPlaylistCount(IngestionJobEntity entity) {
+        return entity.getPlaylistItemCount() != null ? entity.getPlaylistItemCount() : 0;
     }
 }

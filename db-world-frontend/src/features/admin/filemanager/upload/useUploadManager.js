@@ -13,7 +13,7 @@ import { createUpload } from './resumableUploader';
  * a `retry` needs to re-create the upload from scratch — regardless of how
  * many times components re-render.
  */
-const registry = new Map(); // id -> { handle, file, locationId, path, onConflict }
+const registry = new Map(); // id -> { handle, file, locationId, path, onConflict, onDone }
 
 function genId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -31,7 +31,7 @@ export function useUploadManager() {
   const removeUpload = useUploadStore((s) => s.removeUpload);
   const { invalidateDir } = useInvalidateFm();
 
-  const beginOne = useCallback((id, file, locationId, path, onConflict = 'fail') => {
+  const beginOne = useCallback((id, file, locationId, path, onConflict = 'fail', onDone) => {
     addUpload(id, { name: file.name, total: file.size, sent: 0, status: 'uploading' });
 
     const handle = createUpload({
@@ -46,6 +46,7 @@ export function useUploadManager() {
         registry.delete(id);
         invalidateDir(locationId);
         notify.success(`${fileItem?.name ?? file.name} uploaded`);
+        onDone?.(fileItem);
       },
       onError: (err) => updateUpload(id, { status: 'error', error: String(err) }),
     });
@@ -54,13 +55,18 @@ export function useUploadManager() {
     // upload doesn't also surface as an unhandled promise rejection (nothing else awaits this promise).
     handle.promise.catch(() => {});
 
-    registry.set(id, { handle, file, locationId, path, onConflict });
+    registry.set(id, { handle, file, locationId, path, onConflict, onDone });
   }, [addUpload, updateUpload, invalidateDir]);
 
   /** Starts one resumable upload per File in `fileList`, opening the tray (via `addUpload`). */
-  const startUploads = useCallback((fileList, { locationId, path = '/', onConflict = 'fail' } = {}) => {
+  const startUploads = useCallback((fileList, {
+    locationId,
+    path = '/',
+    onConflict = 'fail',
+    onDone,
+  } = {}) => {
     Array.from(fileList ?? []).forEach((file) => {
-      beginOne(genId(), file, locationId, path, onConflict);
+      beginOne(genId(), file, locationId, path, onConflict, onDone);
     });
   }, [beginOne]);
 
@@ -87,7 +93,7 @@ export function useUploadManager() {
   const retry = useCallback((id) => {
     const entry = registry.get(id);
     if (!entry) return;
-    beginOne(id, entry.file, entry.locationId, entry.path, entry.onConflict);
+    beginOne(id, entry.file, entry.locationId, entry.path, entry.onConflict, entry.onDone);
   }, [beginOne]);
 
   /** Tray "dismiss" for a finished/errored row: drops it from both the registry and the store. */

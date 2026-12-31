@@ -46,6 +46,7 @@ function paramsToFormValues(p) {
     videoITag: p.videoITag ?? null,
     audioITag: p.audioITag ?? null,
     videoQuality: p.videoQuality || 'best',
+    reviewTracks: !!p.reviewTracks,
   };
 }
 

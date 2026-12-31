@@ -4,6 +4,7 @@ import { resolveWsUrl } from '@shared/config/apiBaseUrl';
 import { accessTokenExpiringSoon, getAccessToken } from '@shared/auth/tokenStore';
 import { refreshAccessToken } from '@shared/components/ui/utils/AxiosInstants';
 import { reconnectDelay, shouldReconnect, withAccessToken } from './wsConnection';
+import { getJobStatus } from '../services/ingestionApi';
 
 /**
  * Manages the authenticated WebSocket connection to /ws/status.
@@ -125,6 +126,19 @@ export function useIngestionWS() {
       cleanupSocket();
     };
   }, [connect, clearReconnectTimer, cleanupSocket]);
+
+  // HTTP fallback keeps live cards from freezing indefinitely when the WS transport is
+  // temporarily unavailable. The merge remains structurally shared, so polling is cheap.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const socket = wsRef.current;
+      if (socket?.readyState === WebSocket.OPEN) return;
+      getJobStatus()
+        .then(response => setJobs(response?.data ?? response ?? {}))
+        .catch(() => {});
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [setJobs]);
 
   // Reconnect immediately when the network or the tab comes back.
   useEffect(() => {

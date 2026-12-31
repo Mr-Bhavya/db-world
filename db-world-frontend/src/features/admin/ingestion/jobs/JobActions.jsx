@@ -19,12 +19,14 @@ import {
 } from '@mui/icons-material';
 import { notify } from '@shared/notify';
 import { useQueryClient } from '@tanstack/react-query';
+import useIngestionStore from '../store/ingestionStore';
 import {
   pauseJob,
   resumeJob,
   cancelJob,
   releaseJob,
   deleteJob,
+  getJobStatus,
 } from '../services/ingestionApi';
 import RerunEditDialog from './RerunEditDialog';
 import LiveEditDialog from './LiveEditDialog';
@@ -175,6 +177,7 @@ function MobileActionButton({
 
 function JobActionsComponent({ job, layout = 'desktop', compactMobile = false }) {
   const qc = useQueryClient();
+  const setJobs = useIngestionStore((s) => s.setJobs);
   const [busy, setBusy] = useState(null);
   const [rerunEditOpen, setRerunEditOpen] = useState(false);
   const [liveEditOpen, setLiveEditOpen] = useState(false);
@@ -186,7 +189,7 @@ function JobActionsComponent({ job, layout = 'desktop', compactMobile = false })
   const isYt = sourceType === 'YOUTUBE' || sourceType === 'LOCAL';
   const isTerminal = TERMINAL.includes(status);
   const isPaused = status === 'PAUSED';
-  const isActive = !isTerminal && !isPaused;
+  const canPause = !isTerminal && status === 'DOWNLOADING' && !isYt;
   // Live-edit is only useful before processing consumes the request (Queued / Started /
   // Downloading / Paused). Once processing or terminal, use "Edit & rerun" instead.
   const canLiveEdit = !isTerminal && status !== 'PROCESSING';
@@ -194,6 +197,15 @@ function JobActionsComponent({ job, layout = 'desktop', compactMobile = false })
   const invalidateHistory = useCallback(() => {
     qc.invalidateQueries({ queryKey: ['ingestion-history'] });
   }, [qc]);
+
+  const refreshLiveStatus = useCallback(async () => {
+    try {
+      const response = await getJobStatus();
+      setJobs(response?.data ?? response ?? {});
+    } catch {
+      // The WebSocket remains the fallback transport.
+    }
+  }, [setJobs]);
 
   const act = useCallback(
     async (name, fn) => {
@@ -211,9 +223,10 @@ function JobActionsComponent({ job, layout = 'desktop', compactMobile = false })
         notify.error(e?.response?.data?.message ?? `${name} failed`);
       } finally {
         setBusy(null);
+        await refreshLiveStatus();
       }
     },
-    [invalidateHistory]
+    [invalidateHistory, refreshLiveStatus]
   );
 
   const actions = useMemo(() => {
@@ -230,7 +243,7 @@ function JobActionsComponent({ job, layout = 'desktop', compactMobile = false })
       });
     }
 
-    if (isActive && !isYt) {
+    if (canPause) {
       list.push({
         key: 'Pause',
         label: 'Pause',
@@ -305,7 +318,7 @@ function JobActionsComponent({ job, layout = 'desktop', compactMobile = false })
     });
 
     return list;
-  }, [isActive, isYt, isPaused, isTerminal, canLiveEdit, status, act, job.jobId]);
+  }, [canPause, isPaused, isTerminal, canLiveEdit, status, act, job.jobId]);
 
   const closeRerunEdit = useCallback(() => {
     setRerunEditOpen(false);

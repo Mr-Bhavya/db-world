@@ -145,6 +145,24 @@ public class IngestionJobEntity {
     @Column(name = "rename_file")
     private Boolean rename;
 
+    @Column(name = "allow_duplicate")
+    private Boolean allowDuplicate;
+
+    @Column(name = "review_tracks")
+    private Boolean reviewTracks;
+
+    @Column(name = "expected_size")
+    private Long expectedSize;
+
+    @Column(name = "local_file_path", length = 1000)
+    private String localFilePath;
+
+    @Column(name = "playlist_item_count")
+    private Integer playlistItemCount;
+
+    @Column(name = "playlist_items_json", columnDefinition = "JSON")
+    private String playlistItemsJson;
+
     @Column(name = "started_at", updatable = false)
     private Instant startedAt;
 
