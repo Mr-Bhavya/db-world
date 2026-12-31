@@ -3,6 +3,7 @@ package com.db.dbworld.app.media.info.service;
 import com.db.dbworld.app.media.info.dto.MediaFileDto;
 import com.db.dbworld.app.media.info.dto.MediaFileStatsDto;
 import com.db.dbworld.app.media.info.dto.MediaFileSummaryDto;
+import com.db.dbworld.app.media.info.dto.MediaTechnicalInfo;
 import com.db.dbworld.app.media.info.entity.MediaFileEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +34,10 @@ public interface MediaInfoService {
      * @param ingestionJobId optional ingestion job ID for traceability
      */
     MediaFileDto collectAndPersist(Path filePath, Long recordId, String ingestionJobId);
+
+    /** Persists source and release metadata detected before canonical renaming. */
+    MediaFileDto collectAndPersist(Path filePath, Long recordId, String ingestionJobId,
+                                   MediaTechnicalInfo technicalInfo);
 
     /**
      * Re-scan an existing entry (file may have changed or been replaced).

@@ -53,6 +53,89 @@ export function getHdrTags(hdrDetails, fileName) {
   return tags;
 }
 
+const SOURCE_TAG_PATTERNS = [
+  ['REMUX', /\b(?:BDREMUX|REMUX)\b/i],
+  ['BluRay', /\b(?:BLURAY|BLUERAY|BLU-RAY)\b/i],
+  ['BDRip', /\b(?:BDRIP|BLURIP|BLUERIP|BLU-RIP)\b/i],
+  ['WEB-DL', /\b(?:WEB[-. ]?DL|WEBDL)\b/i],
+  ['WEBRip', /\bWEB[-. ]?RIP\b/i],
+  ['NETFLIX', /\b(?:NETFLIX|NF)\b/i],
+  ['AMAZON', /\b(?:AMAZON|AMZN|PRIME)\b/i],
+  ['DISNEY', /\b(?:DISNEY|DSNP)\b/i],
+  ['APPLETV', /\b(?:APPLETV|ATVP)\b/i],
+  ['HBO', /\bHBO\b/i],
+  ['HULU', /\bHULU\b/i],
+  ['PEACOCK', /\bPEACOCK\b/i],
+  ['PARAMOUNT', /\bPARAMOUNT\b/i],
+  ['YOUTUBE', /\b(?:YOUTUBE|YT)\b/i],
+  ['CRUNCHYROLL', /\b(?:CRUNCHYROLL|CR)\b/i],
+  ['HOTSTAR', /\b(?:HOTSTAR|HS|JHS)\b/i],
+  ['SONYLIV', /\b(?:SONYLIV|SNLV|SL)\b/i],
+  ['ZEE5', /\bZEE5\b/i],
+  ['VOOT', /\bVOOT\b/i],
+  ['MXPLAYER', /\b(?:MXPLAYER|MX)\b/i],
+  ['DS4K', /\bDS[-. ]?4K\b/i],
+  ['IMAX', /\bIMAX\b/i],
+];
+
+export function getSourceTags(fileName) {
+  if (!fileName) return [];
+  return SOURCE_TAG_PATTERNS
+    .filter(([, pattern]) => pattern.test(fileName))
+    .map(([label]) => label);
+}
+
+const SOURCE_TYPE_TAGS = new Set([
+  'REMUX', 'BluRay', 'BDRip', 'WEB-DL', 'WEBRip', 'HDTV', 'DVD', 'CAM', 'TC', 'TS', 'WORKPRINT',
+]);
+const PHYSICAL_SOURCE_TAGS = new Set([
+  'REMUX', 'BluRay', 'BDRip', 'HDTV', 'DVD', 'CAM', 'TC', 'TS', 'WORKPRINT',
+]);
+const WEB_SOURCE_TAGS = new Set(['WEB-DL', 'WEBRip']);
+const SOURCE_TOKEN_PATTERN = '(REMUX|BDREMUX|BLURAY|BLUERAY|BLU-RAY|BDRIP|BLURIP|BLUERIP|BLU-RIP|WEB-DL|WEBDL|WEBRIP|WEB-RIP)';
+const VIDEO_SOURCE_PATTERN = new RegExp(`(?:^|[ ._[(])(?:VIDEO|V)[ ._:\\-]+${SOURCE_TOKEN_PATTERN}(?:$|[ ._\\])])`, 'i');
+const AUDIO_SOURCE_PATTERN = new RegExp(`(?:^|[ ._[(])(?:AUDIO|A)[ ._:\\-]+${SOURCE_TOKEN_PATTERN}(?:$|[ ._\\])])`, 'i');
+const normalizeSourceType = (value) => {
+  if (!value) return null;
+  const upper = value.toUpperCase();
+  if (['BDRIP', 'BLURIP', 'BLUERIP', 'BLU-RIP'].includes(upper)) return 'BDRip';
+  if (['BLURAY', 'BLUERAY', 'BLU-RAY'].includes(upper)) return 'BluRay';
+  if (['WEBRIP', 'WEB-RIP'].includes(upper)) return 'WEBRip';
+  if (['WEBDL', 'WEB-DL'].includes(upper)) return 'WEB-DL';
+  if (['BDREMUX', 'REMUX'].includes(upper)) return 'REMUX';
+  return upper;
+};
+
+export function getMediaSourceAssignment(fileName) {
+  const tags = getSourceTags(fileName);
+  const types = tags.filter((tag) => SOURCE_TYPE_TAGS.has(tag));
+  if (!types.length) return { video: null, audio: null, platforms: [] };
+  const providers = tags.filter((tag) => !SOURCE_TYPE_TAGS.has(tag)
+    && !PHYSICAL_SOURCE_TAGS.has(tag)
+    && !['DS4K', 'IMAX'].includes(tag));
+  const withProvider = (source) => WEB_SOURCE_TAGS.has(source) && providers.length
+    ? `${providers.join(' + ')} ${source}` : source;
+
+  let video = normalizeSourceType(String(fileName || '').match(VIDEO_SOURCE_PATTERN)?.[1]);
+  let audio = normalizeSourceType(String(fileName || '').match(AUDIO_SOURCE_PATTERN)?.[1]);
+  if (!video && types.length === 1) video = types[0];
+  return { video: withProvider(video), audio: audio ? withProvider(audio) : null, platforms: providers };
+}
+
+const RELEASE_GROUP_PATTERN = /.*-\s*([\p{L}\p{N}][\p{L}\p{N}._+~@-]{1,63})$/u;
+const NON_RELEASE_GROUPS = new Set([
+  'REMUX', 'BDREMUX', 'BLURAY', 'BLUERAY', 'BLU-RAY', 'BLURIP', 'BLUERIP', 'BDRIP',
+  'WEB-DL', 'WEBDL', 'WEBRIP', 'WEB-RIP', 'HDTV', 'DVD', 'X264', 'H264', 'X265',
+  'H265', 'HEVC', 'AV1', 'AAC', 'EAC3', 'AC3', 'DL', 'RIP',
+]);
+
+export function getReleaseGroup(fileName) {
+  if (!fileName) return null;
+  const base = String(fileName).replace(/\.[^./]+$/, '');
+  const group = base.match(RELEASE_GROUP_PATTERN)?.[1] ?? null;
+  return group && !NON_RELEASE_GROUPS.has(group.toUpperCase()) ? group : null;
+}
+
 const ATMOS_HINTS = ['ATMOS', 'JOC'];
 const DTSX_HINTS = ['DTS:X', 'DTS-X'];
 
@@ -116,6 +199,7 @@ export function heightOf(file) {
  * part is kept separate and carried around on its own.
  */
 export function variantOf(file) {
+  const technical = file?.technicalInfo;
   return {
     mediaFileId: file?.mediaFileId ?? file?.id ?? '',
     label:  getQuality(file?.video, file?.general?.fileName),
@@ -131,5 +215,8 @@ export function variantOf(file) {
     // survive the conversion, so reading those made every variant's HDR tag fall
     // back to guessing from the filename.
     hdr:    getHdrTags(file?.video?.hdrDetails, file?.general?.fileName),    // ['DV','HDR10']
+    sourceTags: technical
+      ? [...(technical.platforms || []), technical.videoSource, ...(technical.presentationTags || [])].filter(Boolean)
+      : getSourceTags(file?.general?.fileName),
   };
 }

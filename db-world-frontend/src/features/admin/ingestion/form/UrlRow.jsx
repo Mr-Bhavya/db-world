@@ -1,6 +1,8 @@
 import React, { memo } from 'react';
 import {
+  Alert,
   Box,
+  Button,
   FormControlLabel,
   IconButton,
   InputAdornment,
@@ -38,6 +40,9 @@ export const UrlRow = memo(function UrlRow({
   tmdbSeasons = [],
   watchedSeason = null,
   compact = false,
+  duplicateWarning = null,
+  duplicateAllowed = false,
+  onAllowDuplicate = null,
 }) {
   const T = useT();
   const S = adminSurface(T);
@@ -186,6 +191,35 @@ export const UrlRow = memo(function UrlRow({
                 />
               )}
             />
+          ) : null}
+
+          {duplicateWarning ? (
+            <Alert
+              severity={duplicateAllowed ? 'info' : 'warning'}
+              variant="outlined"
+              sx={{ borderRadius: 2, py: 0, color: T.text,
+                borderColor: duplicateAllowed ? T.info : T.warning,
+                bgcolor: duplicateAllowed ? 'transparent' : sourceColors.bg,
+                '& .MuiAlert-message': { minWidth: 0, width: '100%', py: 0.6 } }}
+            >
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}
+                alignItems={{ xs: 'stretch', sm: 'center' }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={750} display="block">
+                    {duplicateAllowed ? 'Duplicate override enabled' : 'Possible duplicate'}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: T.textMuted, display: 'block', wordBreak: 'break-word' }}>
+                    {duplicateWarning.message}{duplicateWarning.fileName ? ` Matches: ${duplicateWarning.fileName}` : ''}
+                  </Typography>
+                </Box>
+                <Button size="small" variant={duplicateAllowed ? 'outlined' : 'contained'}
+                  onClick={onAllowDuplicate}
+                  sx={{ flexShrink: 0, textTransform: 'none',
+                    ...(duplicateAllowed ? { color: T.info, borderColor: T.info } : { bgcolor: T.warning }) }}>
+                  {duplicateAllowed ? 'Undo override' : 'Add anyway'}
+                </Button>
+              </Stack>
+            </Alert>
           ) : null}
         </Stack>
       </Paper>

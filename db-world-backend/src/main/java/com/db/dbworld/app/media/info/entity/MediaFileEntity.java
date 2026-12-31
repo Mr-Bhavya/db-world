@@ -93,6 +93,9 @@ public class MediaFileEntity {
     @Column(name = "ingestion_job_id", length = 36)
     private String ingestionJobId;
 
+    @Column(name = "technical_info_json", columnDefinition = "JSON")
+    private String technicalInfoJson;
+
     /**
      * Full raw JSON from `mediainfo --output=JSON`.
      * MySQL JSON type — validated, indexable via JSON_EXTRACT(), schema-less.

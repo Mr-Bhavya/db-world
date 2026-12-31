@@ -2,6 +2,9 @@ package com.db.dbworld.app.stream.tag;
 
 import java.util.*;
 import java.util.Comparator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import com.db.dbworld.app.media.info.dto.MediaTechnicalInfo;
 
 /**
  * Canonical lookup tables and resolver methods for media file metadata tags.
@@ -12,6 +15,23 @@ import java.util.Comparator;
  * All methods are static — this class is a pure utility (no Spring bean).
  */
 public final class MediaTagResolver {
+
+    private static final List<String> FEATURE_TAGS = List.of("DS4K", "IMAX");
+    private static final Pattern RELEASE_GROUP_PATTERN =
+            Pattern.compile(".*-\\s*([\\p{L}\\p{N}][\\p{L}\\p{N}._+~@-]{1,63})$");
+    private static final Set<String> NON_RELEASE_GROUPS = Set.of(
+            "REMUX", "BDREMUX", "BLURAY", "BLU-RAY", "BLURIP", "BDRIP",
+            "WEB-DL", "WEBDL", "WEBRIP", "WEB-RIP", "HDTV", "DVD",
+            "X264", "H264", "X265", "H265", "HEVC", "AV1", "AAC", "EAC3", "AC3",
+            "BLUERIP", "BLUERAY", "DL", "RIP"
+    );
+    private static final List<String> PHYSICAL_SOURCE_TYPES = List.of(
+            "REMUX", "BDRip", "BluRay", "DVD", "HDTV", "CAM", "TC", "TS", "WORKPRINT"
+    );
+    private static final Pattern VIDEO_SOURCE_PATTERN = Pattern.compile(
+            "(?i)(?:^|[ ._\\[(])(?:VIDEO|V)[ ._:\\-]+(REMUX|BDREMUX|BDRIP|BLURIP|BLUERIP|BLU-RIP|BLURAY|BLUERAY|BLU-RAY|WEB-DL|WEBDL|WEBRIP|WEB-RIP|HDTV|DVD|CAM|TC|TS|WORKPRINT)(?:$|[ ._\\])])");
+    private static final Pattern AUDIO_SOURCE_PATTERN = Pattern.compile(
+            "(?i)(?:^|[ ._\\[(])(?:AUDIO|A)[ ._:\\-]+(REMUX|BDREMUX|BDRIP|BLURIP|BLUERIP|BLU-RIP|BLURAY|BLUERAY|BLU-RAY|WEB-DL|WEBDL|WEBRIP|WEB-RIP|HDTV|DVD|CAM|TC|TS|WORKPRINT)(?:$|[ ._\\])])");
 
     private MediaTagResolver() {}
 
@@ -306,6 +326,78 @@ public final class MediaTagResolver {
         return MediaSource.UNKNOWN;
     }
 
+    public static String resolveSourceType(String filename) {
+        return resolveSourceTypes(filename).stream().findFirst().orElse(null);
+    }
+
+    public static SourceAssignment resolveSourceAssignment(String filename) {
+        List<String> types = resolveSourceTypes(filename);
+        if (types.isEmpty()) return new SourceAssignment(null, null);
+
+        String video = normalizeSourceType(resolveLabeledSource(filename, VIDEO_SOURCE_PATTERN));
+        String audio = normalizeSourceType(resolveLabeledSource(filename, AUDIO_SOURCE_PATTERN));
+        if (video == null) {
+            video = types.stream()
+                    .filter(PHYSICAL_SOURCE_TYPES::contains)
+                    .findFirst()
+                    .orElse(types.getFirst());
+        }
+        if (audio == null && types.size() > 1) {
+            String selectedVideo = video;
+            audio = types.stream().filter(type -> !type.equals(selectedVideo)).findFirst().orElse(null);
+        }
+        return new SourceAssignment(video, audio);
+    }
+
+    public static List<String> resolveSourceTypes(String filename) {
+        if (filename == null || filename.isBlank()) return List.of();
+        String upper = filename.toUpperCase(Locale.ROOT);
+        List<String> types = new ArrayList<>();
+        if (matchesAny(upper, "REMUX", "BDREMUX")) types.add("REMUX");
+        if (matchesAny(upper, "BDRIP", "BLURIP", "BLUERIP", "BLU-RIP")) types.add("BDRip");
+        if (matchesAny(upper, "BLURAY", "BLUERAY", "BLU-RAY")) types.add("BluRay");
+        if (matchesAny(upper, "WEBRIP", "WEB-RIP")) types.add("WEBRip");
+        if (matchesAny(upper, "WEB-DL", "WEBDL")) types.add("WEB-DL");
+        if (matchesToken(upper, "HDTV")) types.add("HDTV");
+        if (matchesToken(upper, "DVD")) types.add("DVD");
+        if (matchesToken(upper, "CAM")) types.add("CAM");
+        if (matchesToken(upper, "TC")) types.add("TC");
+        if (matchesToken(upper, "TS")) types.add("TS");
+        if (matchesToken(upper, "WORKPRINT")) types.add("WORKPRINT");
+        return List.copyOf(types);
+    }
+
+    public static List<String> resolveSourceLabels(String filename) {
+        if (filename == null || filename.isBlank()) return List.of();
+        String upper = filename.toUpperCase(Locale.ROOT);
+        return Arrays.stream(MediaSource.values())
+                .filter(source -> isProviderSource(source))
+                .filter(source -> Arrays.stream(source.getTokens()).anyMatch(token -> matchesToken(upper, token)))
+                .map(MediaSource::getLabel)
+                .distinct()
+                .toList();
+    }
+
+    public static List<String> resolveFeatureTags(String filename) {
+        if (filename == null || filename.isBlank()) return List.of();
+        String upper = filename.toUpperCase(Locale.ROOT);
+        return FEATURE_TAGS.stream()
+                .filter(token -> matchesToken(upper, token))
+                .toList();
+    }
+
+    public static String resolveReleaseGroup(String filename) {
+        if (filename == null || filename.isBlank()) return null;
+        String base = filename.trim();
+        int extension = base.lastIndexOf('.');
+        if (extension > base.lastIndexOf('/')) base = base.substring(0, extension);
+        Matcher matcher = RELEASE_GROUP_PATTERN.matcher(base);
+        if (!matcher.find()) return null;
+        String group = matcher.group(1);
+        if (NON_RELEASE_GROUPS.contains(group.toUpperCase(Locale.ROOT))) return null;
+        return group;
+    }
+
     /* =========================================================
        CORE ENGINE
        ========================================================= */
@@ -333,6 +425,99 @@ public final class MediaTagResolver {
     }
 
     private static boolean matchesToken(String text, String token) {
-        return text.matches(".*(^|[ ._\\-\\[\\]])" + token + "($|[ ._\\-\\[\\]]).*");
+        return text.matches(".*(^|[ ._\\-\\[\\]])" + Pattern.quote(token) + "($|[ ._\\-\\[\\]]).*");
+    }
+
+    private static boolean matchesAny(String text, String... tokens) {
+        return Arrays.stream(tokens).anyMatch(token -> matchesToken(text, token));
+    }
+
+    private static boolean isProviderSource(MediaSource source) {
+        return switch (source) {
+            case BLURAY, UHD_BLURAY, REMUX, DVD, WEB_DL, WEB_RIP, HDTV, CAM, TS, TELECINE, WORKPRINT, UNKNOWN -> false;
+            default -> true;
+        };
+    }
+
+    private static String resolveLabeledSource(String filename, Pattern pattern) {
+        if (filename == null || filename.isBlank()) return null;
+        Matcher matcher = pattern.matcher(filename);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private static String normalizeSourceType(String sourceType) {
+        if (sourceType == null) return null;
+        return switch (sourceType.toUpperCase(Locale.ROOT)) {
+            case "BDRIP", "BLURIP", "BLUERIP", "BLU-RIP" -> "BDRip";
+            case "BLURAY", "BLUERAY", "BLU-RAY" -> "BluRay";
+            case "WEBRIP", "WEB-RIP" -> "WEBRip";
+            case "WEBDL", "WEB-DL" -> "WEB-DL";
+            case "BDREMUX", "REMUX" -> "REMUX";
+            case "TC" -> "TC";
+            default -> sourceType.toUpperCase(Locale.ROOT);
+        };
+    }
+
+    public record SourceAssignment(String video, String audio) {}
+
+    public static MediaTechnicalInfo buildTechnicalInfo(String filename) {
+        List<String> detectedTypes = resolveSourceTypes(filename);
+        List<String> platforms = resolveSourceLabels(filename);
+        List<String> featureTags = resolveFeatureTags(filename);
+        List<String> detectedSources = new ArrayList<>(detectedTypes);
+        detectedSources.addAll(platforms);
+        String explicitVideo = normalizeSourceType(resolveLabeledSource(filename, VIDEO_SOURCE_PATTERN));
+        String explicitAudio = normalizeSourceType(resolveLabeledSource(filename, AUDIO_SOURCE_PATTERN));
+        String videoSource = explicitVideo;
+        if (videoSource == null && detectedTypes.size() == 1) videoSource = detectedTypes.getFirst();
+        List<MediaTechnicalInfo.AudioSource> audioSources = new ArrayList<>();
+
+        if (filename != null) {
+            Pattern indexedAudio = Pattern.compile(
+                    "(?i)(?:^|[ ._\\[(])(?:AUDIO|A)(\\d+)[ ._:\\-]+"
+                            + "(?:(NETFLIX|NF|AMAZON|AMZN|PRIME|DISNEY|DSNP|APPLETV|ATVP|HBO|HULU|PEACOCK|PARAMOUNT|"
+                            + "HOTSTAR|HS|JHS|SONYLIV|SNLV|SL|ZEE5|VOOT|MXPLAYER|MX)[ ._\\-]+)?"
+                            + "(REMUX|BDREMUX|BDRIP|BLURIP|BLUERIP|BLU-RIP|BLURAY|BLUERAY|BLU-RAY|WEB-DL|WEBDL|WEBRIP|WEB-RIP)"
+                            + "(?=$|[ ._\\-\\])])");
+            Matcher matcher = indexedAudio.matcher(filename);
+            while (matcher.find()) {
+                int track = Integer.parseInt(matcher.group(1));
+                String platform = matcher.group(2);
+                String source = normalizeSourceType(matcher.group(3));
+                audioSources.add(new MediaTechnicalInfo.AudioSource(
+                        track,
+                        source,
+                        platform == null ? List.of() : List.of(normalizeProvider(platform))));
+            }
+        }
+        if (audioSources.isEmpty() && explicitAudio != null) {
+            audioSources.add(new MediaTechnicalInfo.AudioSource(
+                    1, explicitAudio, platforms));
+        }
+        boolean ambiguous = (videoSource == null && detectedTypes.size() > 1)
+                || (!audioSources.isEmpty() && audioSources.stream().anyMatch(s -> s.source() == null));
+        return new MediaTechnicalInfo(
+                filename,
+                videoSource,
+                audioSources,
+                detectedSources.stream().distinct().toList(),
+                platforms,
+                featureTags,
+                resolveReleaseGroup(filename),
+                ambiguous);
+    }
+
+    private static String normalizeProvider(String provider) {
+        if (provider == null) return null;
+        return switch (provider.toUpperCase(Locale.ROOT)) {
+            case "NF" -> "NETFLIX";
+            case "AMZN", "PRIME" -> "AMAZON";
+            case "DSNP" -> "DISNEY";
+            case "ATVP" -> "APPLETV";
+            case "HS", "JHS" -> "HOTSTAR";
+            case "SNLV", "SL" -> "SONYLIV";
+            case "MX" -> "MXPLAYER";
+            default -> provider.toUpperCase(Locale.ROOT);
+        };
     }
 }

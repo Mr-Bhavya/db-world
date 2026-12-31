@@ -30,6 +30,7 @@ public class IngestionRequest {
     private Boolean extract = false;
     private String extractPassword;
     private Boolean rename = false;
+    private Boolean allowDuplicate = false;
 
     private String videoITag;
     private String audioITag;

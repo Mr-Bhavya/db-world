@@ -22,6 +22,7 @@ public class MediaFileDto {
     private Long    fileSize;
     private String  mimeType;
     private String  ingestionJobId;
+    private MediaTechnicalInfo technicalInfo;
     private Integer tmdbSeasonNumber;
     private Integer tmdbEpisodeNumber;
     private Instant createdAt;

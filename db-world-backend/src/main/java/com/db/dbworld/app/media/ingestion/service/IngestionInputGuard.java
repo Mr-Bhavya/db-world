@@ -78,7 +78,10 @@ public class IngestionInputGuard {
 
         String host;
         try {
-            host = URI.create(trimmed.replace(" ", "%20")).getHost();
+            int authorityStart = schemeEnd + 3;
+            int authorityEnd = findAuthorityEnd(trimmed, authorityStart);
+            String authority = trimmed.substring(authorityStart, authorityEnd);
+            host = URI.create(scheme + "://" + authority).getHost();
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid link: " + abbreviate(trimmed));
         }
@@ -139,6 +142,15 @@ public class IngestionInputGuard {
             }
         }
         return roots;
+    }
+
+    private static int findAuthorityEnd(String uri, int authorityStart) {
+        int end = uri.length();
+        for (char separator : new char[]{'/', '?', '#'}) {
+            int index = uri.indexOf(separator, authorityStart);
+            if (index >= 0 && index < end) end = index;
+        }
+        return end;
     }
 
     private static String abbreviate(String s) {

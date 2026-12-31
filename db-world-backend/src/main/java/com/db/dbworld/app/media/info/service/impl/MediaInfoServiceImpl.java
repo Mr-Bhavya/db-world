@@ -5,6 +5,7 @@ import com.db.dbworld.app.cinema.common.events.MediaFilesChangedEvent;
 import com.db.dbworld.app.media.info.dto.MediaFileDto;
 import com.db.dbworld.app.media.info.dto.MediaFileStatsDto;
 import com.db.dbworld.app.media.info.dto.MediaFileSummaryDto;
+import com.db.dbworld.app.media.info.dto.MediaTechnicalInfo;
 import com.db.dbworld.app.media.info.dto.TrackDto;
 import com.db.dbworld.app.media.info.entity.MediaFileEntity;
 import com.db.dbworld.app.media.info.entity.track.*;
@@ -60,6 +61,13 @@ public class MediaInfoServiceImpl implements MediaInfoService {
     @Override
     @Transactional
     public MediaFileDto collectAndPersist(Path filePath, Long recordId, String ingestionJobId) {
+        return collectAndPersist(filePath, recordId, ingestionJobId, null);
+    }
+
+    @Override
+    @Transactional
+    public MediaFileDto collectAndPersist(Path filePath, Long recordId, String ingestionJobId,
+                                          MediaTechnicalInfo technicalInfo) {
         log.debug("collectAndPersist filePath={} recordId={} ingestionJobId={}",
                 filePath, recordId, ingestionJobId);
         // This replaces any existing row for the path. With the disk missing, the probe below
@@ -75,10 +83,12 @@ public class MediaInfoServiceImpl implements MediaInfoService {
         Integer sbIntervalMs = null, sbCols = null, sbRows = null, sbTileW = null, sbTileH = null, sbCount = null;
         Integer prevSeason = null, prevEpisode = null;
         String replacedId = null;
+        MediaTechnicalInfo carriedTechnicalInfo = technicalInfo;
         var existingOpt = mediaFileRepository.findByFilePath(filePath.toAbsolutePath().toString());
         if (existingOpt.isPresent()) {
             MediaFileEntity existing = existingOpt.get();
             replacedId = existing.getId();
+            if (carriedTechnicalInfo == null) carriedTechnicalInfo = readTechnicalInfo(existing);
             log.info("Replacing existing MediaInfo entry for {} (id={})",
                     filePath.getFileName(), existing.getId());
             // Carry episode numbers forward so a re-collect/rescan doesn't wipe a value
@@ -98,6 +108,13 @@ public class MediaInfoServiceImpl implements MediaInfoService {
         }
 
         MediaFileEntity entity = buildEntity(filePath, json, recordId, ingestionJobId);
+        if (carriedTechnicalInfo != null) {
+            try {
+                entity.setTechnicalInfoJson(objectMapper.writeValueAsString(carriedTechnicalInfo));
+            } catch (Exception e) {
+                log.warn("Failed to persist technical info for {}: {}", filePath.getFileName(), e.getMessage());
+            }
+        }
         // A prior/manual episode value overrides the filename auto-parse from buildEntity.
         if (prevSeason != null || prevEpisode != null) {
             entity.setTmdbSeasonNumber(prevSeason);
@@ -327,6 +344,7 @@ public class MediaInfoServiceImpl implements MediaInfoService {
                 .fileSize(entity.getFileSize())
                 .mimeType(entity.getMimeType())
                 .ingestionJobId(entity.getIngestionJobId())
+                .technicalInfo(readTechnicalInfo(entity))
                 .tmdbSeasonNumber(entity.getTmdbSeasonNumber())
                 .tmdbEpisodeNumber(entity.getTmdbEpisodeNumber())
                 .createdAt(entity.getCreatedAt())
@@ -713,6 +731,7 @@ public class MediaInfoServiceImpl implements MediaInfoService {
                 .fileSize(entity.getFileSize())
                 .mimeType(entity.getMimeType())
                 .ingestionJobId(entity.getIngestionJobId())
+                .technicalInfo(readTechnicalInfo(entity))
                 .tmdbSeasonNumber(entity.getTmdbSeasonNumber())
                 .tmdbEpisodeNumber(entity.getTmdbEpisodeNumber())
                 .createdAt(entity.getCreatedAt())
@@ -725,6 +744,16 @@ public class MediaInfoServiceImpl implements MediaInfoService {
                 .storyboardCount(entity.getStoryboardCount())
                 .tracks(trackDtos)
                 .build();
+    }
+
+    private MediaTechnicalInfo readTechnicalInfo(MediaFileEntity entity) {
+        if (entity.getTechnicalInfoJson() == null || entity.getTechnicalInfoJson().isBlank()) return null;
+        try {
+            return objectMapper.readValue(entity.getTechnicalInfoJson(), MediaTechnicalInfo.class);
+        } catch (Exception e) {
+            log.warn("Failed to read technical info for mediaFileId={}: {}", entity.getId(), e.getMessage());
+            return null;
+        }
     }
 
     @SuppressWarnings("unchecked")

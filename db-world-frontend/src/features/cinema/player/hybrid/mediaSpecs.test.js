@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mediaInfoOf, videoSpecs, fileSpecs, techBadges, qualityLabel, variantDetail } from './mediaSpecs';
+import { mediaInfoOf, videoSpecs, fileSpecs, sourceOverview, techBadges, qualityLabel, variantDetail } from './mediaSpecs';
 
 /** A converted MediaInfo (what the record page reads for a file). */
 const info = {
@@ -61,6 +61,39 @@ describe('fileSpecs', () => {
     const rows = fileSpecs({ general: { ...info.general, isStreamable: false } });
     expect(row(rows, 'Fast start')).toBeUndefined();
   });
+
+  it('shows a trailing release group as file metadata', () => {
+    const rows = fileSpecs({ general: { ...info.general, fileName: 'Show.2160p.DS4K.IMAX-BunnyJMB.mkv' } });
+    expect(row(rows, 'Release group')).toBe('BunnyJMB');
+  });
+
+  it('structures video and audio sources separately', () => {
+    const technical = {
+      ...info,
+      technicalInfo: {
+        originalFileName: 'Movie.2160p.Video.BluRay.A1.ZEE5.WEB-DL.A2.BluRay-BunnyJMB.mkv',
+        videoSource: 'BluRay',
+        audioSources: [
+          { track: 1, source: 'WEB-DL', platforms: ['ZEE5'] },
+          { track: 2, source: 'BluRay', platforms: [] },
+        ],
+        platforms: ['ZEE5'],
+        presentationTags: ['DS4K', 'IMAX'],
+        detectedSources: ['BluRay', 'WEB-DL', 'ZEE5'],
+        releaseGroup: 'BunnyJMB',
+        ambiguous: false,
+      },
+      audio: [...info.audio, { ...info.audio[0], language: 'Tamil' }],
+    };
+    expect(sourceOverview(technical)).toMatchObject({
+      videoSource: 'BluRay',
+      ambiguous: false,
+      audioSources: [
+        { track: 1, source: 'WEB-DL', platforms: ['ZEE5'] },
+        { track: 2, source: 'BluRay', platforms: [] },
+      ],
+    });
+  });
 });
 
 describe('techBadges', () => {
@@ -80,12 +113,41 @@ describe('techBadges', () => {
   it('is empty without MediaInfo', () => {
     expect(techBadges(null)).toEqual([]);
   });
+
+  it('shows explicit source and presentation tags from the filename', () => {
+    const tagged = {
+      ...info,
+      general: { ...info.general, fileName: 'Movie.2160p.DS4K.IMAX.WEBRip-BunnyJMB.mkv' },
+    };
+    expect(techBadges(tagged).map(b => b.label)).toEqual([
+      '4K', 'HDR10', 'ATMOS', 'WEBRip', 'DS4K', 'IMAX', 'H.265',
+    ]);
+  });
+
+  it('keeps mixed physical, web, and platform sources', () => {
+    const tagged = {
+      ...info,
+      general: { ...info.general, fileName: 'Movie.2160p.ZEE5.BluRay.WEB-DL.x265.mkv' },
+    };
+    expect(techBadges(tagged).map(b => b.label)).toEqual([
+      '4K', 'HDR10', 'ATMOS', 'BluRay', 'WEB-DL', 'ZEE5', 'H.265',
+    ]);
+  });
 });
 
 describe('mediaInfoOf', () => {
   it('converts the raw MediaFileDto the resolve endpoint returns', () => {
     const dto = {
       id: 'abc', fileName: 'Ep.mkv',
+      technicalInfo: {
+        originalFileName: 'Ep.1080p.BluRay.A1.ZEE5.WEB-DL.mkv',
+        videoSource: 'BluRay',
+        audioSources: [{ track: 1, source: 'WEB-DL', platforms: ['ZEE5'] }],
+        platforms: ['ZEE5'],
+        presentationTags: [],
+        detectedSources: ['BluRay', 'WEB-DL', 'ZEE5'],
+        ambiguous: false,
+      },
       tracks: [
         { type: 'General', format: 'Matroska', fileSize: 1073741824, duration: 60000 },
         { type: 'Video', width: 1920, height: 1080, format: 'AVC', duration: 60000, bitDepth: 8 },
@@ -96,6 +158,8 @@ describe('mediaInfoOf', () => {
 
     expect(converted.video.resolution).toBe('1920x1080');
     expect(converted.audio).toHaveLength(1);
+    expect(converted.technicalInfo.videoSource).toBe('BluRay');
+    expect(converted.general.originalFileName).toBe('Ep.1080p.BluRay.A1.ZEE5.WEB-DL.mkv');
     expect(row(videoSpecs(converted), 'Resolution')).toBe('1920 × 1080 (1080p)');
   });
 
@@ -114,6 +178,11 @@ describe('qualityLabel', () => {
   it('keeps the HDR tags last', () => {
     expect(qualityLabel({ label: '4K', codec: 'H.265', depth: 10, hdr: ['DV', 'HDR10'] }))
       .toBe('4K · H.265 · 10-bit · DV · HDR10');
+  });
+
+  it('adds filename source tags to the quality detail', () => {
+    expect(qualityLabel({ label: '4K', sourceTags: ['DS4K', 'IMAX'] }))
+      .toBe('4K · DS4K · IMAX');
   });
 
   it('skips whatever is missing', () => {

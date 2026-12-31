@@ -25,7 +25,7 @@ public enum MediaSource {
     VOOT("VOOT", "WEB-DL", "VOOT"),
     MXPLAYER("MXPLAYER", "WEB-DL", "MX"),
 
-    BLURAY("BLURAY", "BLURAY", "BLURAY"),
+    BLURAY("BLURAY", "BLURAY", "BLURAY", "BLUERAY", "BLU-RAY", "BLURIP", "BLUERIP", "BDRIP"),
     UHD_BLURAY("UHD", "BLURAY", "UHD"),
     REMUX("REMUX", "REMUX", "REMUX"),
     DVD("DVD", "DVD", "DVD"),

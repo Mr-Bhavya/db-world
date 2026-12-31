@@ -103,6 +103,14 @@ class IngestionInputGuardTest {
     }
 
     @Test
+    void allowsUnescapedReservedCharactersInNetworkLinkPath() {
+        String link = "https://8.8.8.8/token::id/Hello Kadhal (2026) 1080p "
+                + "[Hindi DDP 5.1 + Tamil DDP 5.1] Music & \u2122.mkv?bytes=2484455708&name=A+B#part";
+
+        assertThatCode(() -> guard.validateUri(link)).doesNotThrowAnyException();
+    }
+
+    @Test
     void validatesEveryUriAndPlaylistItem() {
         IngestionRequest r = new IngestionRequest();
         r.setUris(List.of("https://8.8.8.8/a.mkv", "http://127.0.0.1/b.mkv"));

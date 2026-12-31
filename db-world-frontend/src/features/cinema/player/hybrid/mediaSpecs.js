@@ -6,10 +6,10 @@
 // formatted ONCE here and rendered by both players — the web Info panel directly, the
 // native Compose sheet via the rows pushed over the NativePlayer bridge.
 import CommonServices from '@shared/services/CommonServices';
-import { getQuality, getCodec, getHdrTags, objectAudioTag } from '../../media/helpers';
+import { getMediaSourceAssignment, getQuality, getCodec, getHdrTags, getReleaseGroup, getSourceTags, objectAudioTag } from '../../media/helpers';
 import { QUALITY_META, HDR_META, CODEC_META } from '../../media/constants';
 
-const OBJECT_AUDIO_COLOR = '#8b5cf6';
+const OBJECT_AUDIO_COLOR = HDR_META.DV.color;
 
 /**
  * The stream-resolve endpoints hand back a raw MediaFileDto (a flat `tracks` array);
@@ -71,12 +71,45 @@ export function fileSpecs(info) {
   if (!g) return [];
   return kept([
     ['Container',       join(g.format, g.formatVersion)],
+    ['Original file',   g.originalFileName && g.originalFileName !== g.fileName ? g.originalFileName : null],
     ['Size',            g.fileSize],
     ['Overall bitrate', g.overallBitrate],
     ['Duration',        durationText(g.duration)],
     ['Encoder',         g.encodedLibrary || g.encodedApplication],
+    ['Release group',   info?.technicalInfo?.releaseGroup || getReleaseGroup(g.originalFileName || g.fileName)],
     ['Fast start',      g.isStreamable ? 'Yes' : null],
   ]);
+}
+
+export function sourceOverview(info) {
+  const technical = info?.technicalInfo;
+  const fileName = technical?.originalFileName || info?.general?.originalFileName || info?.general?.fileName;
+  const fallback = getMediaSourceAssignment(fileName);
+  const audioTracks = info?.audio || [];
+  const storedAudioSources = new Map(
+    (technical?.audioSources || []).map(source => [Number(source.track), source]),
+  );
+
+  return {
+    originalFileName: fileName,
+    videoSource: technical?.videoSource || fallback.video,
+    platforms: technical?.platforms || [],
+    presentationTags: technical?.presentationTags || getSourceTags(fileName).filter(
+      tag => ['DS4K', 'IMAX'].includes(tag),
+    ),
+    detectedSources: technical?.detectedSources || getSourceTags(fileName),
+    ambiguous: technical?.ambiguous ?? false,
+    audioSources: audioTracks.map((track, index) => {
+      const stored = storedAudioSources.get(index + 1);
+      return {
+        track: index + 1,
+        language: track.language || 'Unknown language',
+        title: track.title || '',
+        source: stored?.source || (index === 0 ? fallback.audio : null),
+        platforms: stored?.platforms || (index === 0 && fallback.audio ? fallback.platforms : []),
+      };
+    }),
+  };
 }
 
 /**
@@ -97,8 +130,18 @@ export function techBadges(info) {
   }
   const object = objectAudioTag(info.audio);
   if (object) out.push({ label: object, color: OBJECT_AUDIO_COLOR, filled: false });
+  const technicalTags = info.technicalInfo
+    ? [...(info.technicalInfo.platforms || []), info.technicalInfo.videoSource,
+      ...(info.technicalInfo.presentationTags || [])].filter(Boolean)
+    : getSourceTags(info.general?.fileName);
+  for (const tag of [...new Set(technicalTags)]) {
+    const color = tag === 'DS4K' ? QUALITY_META['4K'].color
+      : tag === 'IMAX' ? HDR_META.DV.color
+        : QUALITY_META.Unknown.color;
+    out.push({ label: tag, color, filled: false });
+  }
   const codec = getCodec(info.video?.format);
-  if (codec) out.push({ label: codec, color: (CODEC_META[codec] || {}).color || '#6b7280', filled: false });
+  if (codec) out.push({ label: codec, color: (CODEC_META[codec] || {}).color || QUALITY_META.Unknown.color, filled: false });
   return out;
 }
 
@@ -115,6 +158,7 @@ export const qualityLabel = (v) => [
   v?.codec,
   v?.depth > 8 ? `${v.depth}-bit` : null,
   ...(v?.hdr || []),
+  ...(v?.sourceTags || []),
 ].filter(Boolean).join(' · ');
 
 /**

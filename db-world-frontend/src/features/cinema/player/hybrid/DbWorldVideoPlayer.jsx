@@ -36,13 +36,16 @@ import { FixedSizeList } from 'react-window';
 import { createPlayerAdapter } from './playerAdapter';
 import { usePlayerReporting } from './usePlayerReporting';
 import { isNativePlayerEnabled } from './nativePlayerFlag';
-import { videoSpecs, fileSpecs, techBadges, qualityLabel, variantDetail, mbps } from './mediaSpecs';
+import { videoSpecs, fileSpecs, sourceOverview, techBadges, qualityLabel, variantDetail, mbps } from './mediaSpecs';
 import { tmdbImg } from '../../api/cinemaApi';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];   // Netflix-style set
 const SPEED_NORMAL_IDX = SPEEDS.indexOf(1);
 const HIDE_MS = 3500;
 const TEAL = '#0d9488';   // app theme accent
+const PLAYER_TEXT = 'var(--mui-palette-text-primary)';
+const PLAYER_MUTED = 'var(--mui-palette-text-secondary)';
+const PLAYER_WARNING = 'var(--mui-palette-warning-main)';
 // Shared popover look — the episode list and the Next-episode preview use the same panel
 // style so they read as one design language.
 const PANEL_LOOK = {
@@ -2328,7 +2331,7 @@ function InfoDivider() {
   return <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: `${Math.round(8 * scale)}px ${Math.round(16 * scale)}px` }} />;
 }
 // A rounded card grouping one track's details; teal-tinted + "PLAYING" badge when active.
-function InfoCard({ name, playing, rows }) {
+function InfoCard({ name, playing, rows, badge }) {
   const scale = useContext(ScaleCtx);
   return (
     <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(14 * scale)}px`, borderRadius: 10, overflow: 'hidden',
@@ -2344,12 +2347,91 @@ function InfoCard({ name, playing, rows }) {
             <span style={{ flexShrink: 0, fontSize: Math.round(9.5 * scale), fontWeight: 800, letterSpacing: 0.6, color: TEAL,
               border: `1px solid ${TEAL}`, borderRadius: 999, padding: `${Math.round(2 * scale)}px ${Math.round(7 * scale)}px` }}>PLAYING</span>
           )}
+          {!playing && badge && (
+            <span style={{ flexShrink: 0, fontSize: Math.round(9.5 * scale), fontWeight: 700, color: PLAYER_MUTED,
+              border: '1px solid rgba(255,255,255,0.14)', borderRadius: 999,
+              padding: `${Math.round(3 * scale)}px ${Math.round(7 * scale)}px` }}>{badge}</span>
+          )}
         </div>
       )}
       <div style={{ padding: `${Math.round(5 * scale)}px 0` }}>
         {rows.map(([k, v]) => <InfoKV key={k} k={k} v={v} />)}
       </div>
     </div>
+  );
+}
+
+function SourceOverviewCards({ info }) {
+  const scale = useContext(ScaleCtx);
+  const overview = sourceOverview(info);
+  const hasSources = overview.videoSource
+    || overview.audioSources.some(source => source.source)
+    || overview.presentationTags.length
+    || overview.detectedSources.length;
+  if (!hasSources) return null;
+
+  const badge = (label, key, accent = false) => (
+    <span key={key} style={{
+      borderRadius: 999,
+      border: `1px solid ${accent ? 'rgba(13,148,136,0.55)' : 'rgba(255,255,255,0.14)'}`,
+      background: accent ? 'rgba(13,148,136,0.14)' : 'rgba(255,255,255,0.055)',
+      color: accent ? TEAL : PLAYER_TEXT,
+      fontSize: Math.round(10 * scale),
+      fontWeight: 700,
+      padding: `${Math.round(3 * scale)}px ${Math.round(8 * scale)}px`,
+    }}>{label}</span>
+  );
+
+  return (
+    <>
+      <InfoSectionTitle label="Sources" />
+      <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(14 * scale)}px`,
+        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(12ch, 1fr))', gap: Math.round(8 * scale) }}>
+        <div style={{ border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)',
+          borderRadius: 12, padding: Math.round(12 * scale), minWidth: 0 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: PLAYER_MUTED,
+            fontSize: Math.round(11 * scale), textTransform: 'uppercase', letterSpacing: 0.6 }}>
+            <HighQualityIcon style={{ fontSize: Math.round(16 * scale) }} />
+            Video
+          </div>
+          <div style={{ marginTop: Math.round(7 * scale), color: overview.videoSource ? PLAYER_TEXT : PLAYER_WARNING,
+            fontWeight: 750, fontSize: Math.round(15 * scale), overflowWrap: 'anywhere' }}>
+            {overview.videoSource || (overview.ambiguous ? 'Needs review' : 'Not identified')}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: Math.round(8 * scale) }}>
+            {overview.presentationTags.map(tag => badge(tag, tag, true))}
+          </div>
+        </div>
+        {overview.audioSources.map((source) => (
+          <div key={source.track} style={{ border: '1px solid rgba(255,255,255,0.1)',
+            background: 'rgba(255,255,255,0.04)', borderRadius: 12, padding: Math.round(12 * scale), minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: PLAYER_MUTED,
+              fontSize: Math.round(11 * scale), textTransform: 'uppercase', letterSpacing: 0.6 }}>
+              <AudiotrackIcon style={{ fontSize: Math.round(16 * scale) }} />
+              Audio {source.track}
+            </div>
+            <div style={{ marginTop: Math.round(7 * scale), color: PLAYER_TEXT, fontWeight: 750,
+              fontSize: Math.round(14 * scale), overflowWrap: 'anywhere' }}>
+              {source.language}
+            </div>
+            <div style={{ marginTop: 4, color: source.source ? TEAL : PLAYER_WARNING,
+              fontSize: Math.round(12 * scale), fontWeight: 650 }}>
+              {source.source || 'Source needs review'}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: Math.round(8 * scale) }}>
+              {source.platforms.map(platform => badge(platform, `${source.track}-${platform}`))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {overview.ambiguous && (
+        <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(16 * scale)}px 0`,
+          color: PLAYER_WARNING, fontSize: Math.round(11.5 * scale), lineHeight: 1.45 }}>
+          Multiple sources were detected, but the filename does not identify every video/audio role.
+        </div>
+      )}
+      <InfoDivider />
+    </>
   );
 }
 
@@ -2372,6 +2454,7 @@ function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, cur
   ] : []);
   return (
     <div style={{ paddingBottom: Math.round(10 * scale) }}>
+      <SourceOverviewCards info={info} />
       {videoRows.length > 0 && (
         <>
           <InfoSectionTitle label="Video" />
@@ -2389,8 +2472,9 @@ function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, cur
       )}
 
       <InfoSectionTitle label="Audio" count={audioTracks.length} />
-      {audioTracks.length ? audioTracks.map(t => (
+      {audioTracks.length ? audioTracks.map((t, index) => (
         <InfoCard key={t.id} playing={t.id === curAudio}
+          badge={sourceOverview(info).audioSources[index]?.source || 'Review source'}
           name={t.language || t.title || `Audio ${(Number(t.id) || 0) + 1}`}
           rows={[
             ['Format', audioCodecFull(t)],

@@ -595,6 +595,7 @@ class CommonServices {
         filePath: mediaFile.filePath ?? null,
         tmdbSeasonNumber: mediaFile.tmdbSeasonNumber ?? null,
         tmdbEpisodeNumber: mediaFile.tmdbEpisodeNumber ?? null,
+        technicalInfo: mediaFile.technicalInfo ?? null,
         general: {},
         video: {},
         audio: [],
@@ -629,6 +630,7 @@ class CommonServices {
         if (type === 'General') {
           mediaDetails.general = {
             fileName: mediaFile.fileName,
+            originalFileName: mediaFile.technicalInfo?.originalFileName ?? mediaFile.fileName,
             filePath: mediaFile.filePath,
             fileSize: bytesToReadable(track?.fileSize) ?? bytesToReadable(mediaFile?.fileSize),
             // Raw bytes as well as the formatted string: a caller with a LIST of files

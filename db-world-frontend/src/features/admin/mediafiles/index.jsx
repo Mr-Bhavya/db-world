@@ -558,6 +558,77 @@ function OverviewFacts({ file, pv, generalTrack }) {
   );
 }
 
+function TechnicalSourceCards({ file }) {
+  const T = useT();
+  const S = adminSurface(T);
+  const technical = file?.technicalInfo;
+  const audioTracks = (file?.tracks || []).filter(track => track.type === 'Audio');
+  if (!technical && audioTracks.length < 2) return null;
+
+  const audioSources = new Map(
+    (technical?.audioSources || []).map(source => [Number(source.track), source]),
+  );
+  const presentationTags = technical?.presentationTags || [];
+
+  return (
+    <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1.5 }}>
+      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+        <InfoOutlineRounded sx={{ color: T.teal, fontSize: 18 }} />
+        <Typography variant="body2" fontWeight={700} sx={{ color: T.text }}>Source overview</Typography>
+        {technical?.originalFileName && (
+          <Chip label={technical.originalFileName} size="small"
+            title={technical.originalFileName}
+            sx={{ ...neutralChipSx(T, S), maxWidth: '55vw', '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }} />
+        )}
+      </Stack>
+      {technical?.ambiguous && (
+        <Alert severity="warning" variant="outlined" sx={{ mb: 1, py: 0, color: T.text, borderColor: alpha(T.warning, 0.4) }}>
+          <Typography variant="caption">The file contains multiple sources, but video or audio roles were not explicit.</Typography>
+        </Alert>
+      )}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
+        <Box sx={{ p: 1.25, borderRadius: 2, bgcolor: S.inset, border: `1px solid ${S.border}` }}>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <VideoFileRounded sx={{ color: T.teal, fontSize: 18 }} />
+            <Typography variant="caption" fontWeight={700} sx={{ color: T.textMuted, textTransform: 'uppercase' }}>Video</Typography>
+          </Stack>
+          <Typography variant="body2" fontWeight={750} sx={{ color: technical?.videoSource ? T.text : T.warning, mt: 0.75 }}>
+            {technical?.videoSource || 'Needs review'}
+          </Typography>
+          <Stack direction="row" gap={0.5} flexWrap="wrap" mt={0.75} useFlexGap>
+            {presentationTags.map(tag => <Chip key={tag} label={tag} size="small" sx={tintChip(T.teal)} />)}
+          </Stack>
+        </Box>
+        {audioTracks.map((track, index) => {
+          const source = audioSources.get(index + 1);
+          const label = track.language || track.title || `Track ${index + 1}`;
+          return (
+            <Box key={track.streamOrder ?? index}
+              sx={{ p: 1.25, borderRadius: 2, bgcolor: S.inset, border: `1px solid ${S.border}` }}>
+              <Stack direction="row" alignItems="center" spacing={0.75}>
+                <AudioFileRounded sx={{ color: T.success, fontSize: 18 }} />
+                <Typography variant="caption" fontWeight={700} sx={{ color: T.textMuted, textTransform: 'uppercase' }}>
+                  Audio {index + 1}
+                </Typography>
+                {index === 0 && <Chip label="Primary" size="small" sx={{ ...tintChip(T.success), height: 18, fontSize: '0.6rem' }} />}
+              </Stack>
+              <Typography variant="body2" fontWeight={700} sx={{ color: T.text, mt: 0.75 }}>{label}</Typography>
+              <Typography variant="caption" sx={{ color: source?.source ? T.teal : T.warning, display: 'block', mt: 0.25 }}>
+                {source?.source || 'Source needs review'}
+              </Typography>
+              {(source?.platforms?.length ?? 0) > 0 && (
+                <Stack direction="row" gap={0.5} flexWrap="wrap" mt={0.75} useFlexGap>
+                  {source.platforms.map(platform => <Chip key={platform} label={platform} size="small" sx={neutralChipSx(T, S)} />)}
+                </Stack>
+              )}
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
+
 function StoryboardSection({ file, onStoryboard }) {
   const T = useT(); const S = adminSurface(T);
   const [showPreview, setShowPreview] = useState(true);   // expanded by default so Overview isn't empty
@@ -817,6 +888,7 @@ function TrackDetailModal({ fileId, onClose, onRescan, onRepair, onLink, onCopyP
                 )}
               </Box>
             )}
+            <TechnicalSourceCards file={file} />
             <OverviewFacts file={file} pv={pv} generalTrack={generalTrack} />
             {isEpisodeContext && <EpisodeSection file={file} />}
             <StoryboardSection file={file} onStoryboard={onStoryboard} />

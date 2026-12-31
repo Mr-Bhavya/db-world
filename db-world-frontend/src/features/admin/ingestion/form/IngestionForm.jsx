@@ -39,6 +39,7 @@ import {
   SubtitlesRounded as Subtitles,
 } from '@mui/icons-material';
 import { AnimatePresence } from 'framer-motion';
+import { useQuery } from '@tanstack/react-query';
 import { useT } from '@shared/theme';
 import { adminSurface } from '@features/admin/adminUi';
 import RecordSearch from './RecordSearch';
@@ -47,11 +48,13 @@ import PlaylistPicker from './PlaylistPicker';
 import { detectUrlType, isYtDlp } from './UrlDetector';
 import { EpisodePicker, SeasonPicker, useTmdbSeasons } from './EpisodePickers';
 import { startIngestion } from '../services/ingestionApi';
+import { getMediaFiles } from '../../api/adminApi';
 import { useYtFormats } from '../hooks/useYtFormats';
 import useIngestionStore from '../store/ingestionStore';
 import { OptionTile, SectionCard } from './IngestionFormParts';
 import { UrlRow } from './UrlRow';
 import { EMPTY_DEFAULTS, schema } from './ingestionSchema';
+import { mediaDuplicateKey, sourceFileName } from './mediaDuplicate';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main Form
@@ -80,6 +83,7 @@ export default function IngestionForm({
   const [fetchUrl, setFetchUrl] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showZipPassword, setShowZipPassword] = useState(false);
+  const [duplicateOverrides, setDuplicateOverrides] = useState(() => new Set());
 
   // In dialog / rerun-with-edit mode the caller passes a form-shaped snapshot;
   // otherwise start from the empty defaults.
@@ -116,6 +120,13 @@ export default function IngestionForm({
   const season = useWatch({ control, name: 'season' });
   const episode = useWatch({ control, name: 'episode' });
 
+  const { data: existingMediaFiles = [] } = useQuery({
+    queryKey: ['ingestion', 'media-files', record?.id],
+    queryFn: () => getMediaFiles(record.id),
+    enabled: !!record?.id,
+    staleTime: 30_000,
+  });
+
   const firstUrl = useMemo(() => (urls?.[0]?.url || '').trim(), [urls]);
   const firstType = useMemo(() => detectUrlType(firstUrl), [firstUrl]);
   const isYtMode = useMemo(() => isYtDlp(firstType), [firstType]);
@@ -135,6 +146,35 @@ export default function IngestionForm({
     () => urls.filter((u) => (u?.url || '').trim()).length,
     [urls]
   );
+
+  const duplicateWarnings = useMemo(() => urls.map((entry, index) => {
+    const url = (entry?.url || '').trim();
+    if (!url) return null;
+    const candidateName = entry?.rename && entry?.customName
+      ? entry.customName.trim()
+      : sourceFileName(url);
+    const candidateKey = mediaDuplicateKey(candidateName);
+    const exactRow = urls.findIndex((other, otherIndex) => (
+      otherIndex !== index && (other?.url || '').trim() === url
+    ));
+    if (exactRow >= 0) {
+      return {
+        kind: 'url',
+        message: `This URL already appears in row ${exactRow + 1}.`,
+        fileName: sourceFileName(url),
+      };
+    }
+    const match = candidateKey ? existingMediaFiles.find((file) => {
+      const currentKey = mediaDuplicateKey(file.fileName);
+      const originalKey = mediaDuplicateKey(file.technicalInfo?.originalFileName);
+      return currentKey === candidateKey || originalKey === candidateKey;
+    }) : null;
+    return match ? {
+      kind: 'file',
+      message: 'A matching media version is already linked to this record.',
+      fileName: match.fileName,
+    } : null;
+  }), [existingMediaFiles, urls]);
 
   // Pre-select the record when we arrived here from a record's "Add media files" button. Consumed
   // once (cleared after), and only for the main New Job form — never the rerun/edit dialog.
@@ -199,6 +239,7 @@ export default function IngestionForm({
   const handleReset = useCallback(() => {
     reset(defaults);
     clearTransientState();
+    setDuplicateOverrides(new Set());
   }, [reset, clearTransientState, defaults]);
 
   const handleTorrentFile = useCallback((e) => {
@@ -257,14 +298,23 @@ export default function IngestionForm({
   const onSubmit = useCallback(
     async (data) => {
       const validUrls = (data.urls || [])
-        .map((u) => ({
+        .map((u, originalIndex) => ({
           ...u,
           url: (u.url || '').trim(),
           customName: (u.customName || '').trim(),
+          originalIndex,
         }))
         .filter((u) => u.url);
 
       const uris = validUrls.map((u) => u.url);
+      const blockedDuplicate = validUrls.some((entry) => {
+        const originalIndex = entry.originalIndex;
+        return duplicateWarnings[originalIndex] && !duplicateOverrides.has(originalIndex);
+      });
+      if (blockedDuplicate) {
+        notify.warning('Review duplicate warnings or choose Add anyway before submitting');
+        return;
+      }
 
       // A rerun (submitOverride) may proceed with no URL here — the server backfills the original
       // source (URL / .torrent bytes) that the params snapshot can't echo.
@@ -275,6 +325,7 @@ export default function IngestionForm({
 
       const sharedOptions = {
         recordId: data.record?.id ?? null,
+        allowDuplicate: validUrls.some(entry => duplicateOverrides.has(entry.originalIndex)),
         onlyAudio: isYtMode ? !!data.audioOnly : false,
         extract: !!data.extract,
         urlProtected: !!data.useAuth,
@@ -428,6 +479,8 @@ export default function IngestionForm({
       queueJobsSequentially,
       handleReset,
       setActiveTab,
+      duplicateWarnings,
+      duplicateOverrides,
       onSubmitted,
       submitOverride,
     ]
@@ -596,6 +649,14 @@ export default function IngestionForm({
                         tmdbSeasons={tmdbSeasons}
                         watchedSeason={season}
                         compact={isSmDown}
+                        duplicateWarning={duplicateWarnings[index]}
+                        duplicateAllowed={duplicateOverrides.has(index)}
+                        onAllowDuplicate={() => setDuplicateOverrides(current => {
+                          const next = new Set(current);
+                          if (next.has(index)) next.delete(index);
+                          else next.add(index);
+                          return next;
+                        })}
                       />
                     ))}
                   </Stack>
