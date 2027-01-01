@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -100,8 +101,9 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
         // FFmpeg then runs outside any DB transaction.
         Optional<MediaNamingInfo> namingInfo = self.resolveNamingInfo(recordId, season, episode, jobId);
         if (namingInfo.isEmpty()) {
-            log.info("[{}] No naming info resolved (recordId={}) — skipping TMDB enrichment", jobId, recordId);
-            return inputFile;
+            log.info("[{}] No catalog naming info resolved (recordId={}); processing without catalog tags", jobId, recordId);
+            return doEnrich(inputFile, new MediaNamingInfo(null, null, null, null, null, null),
+                    season, episode, trackFilter, jobId);
         }
         return doEnrich(inputFile, namingInfo.get(), season, episode, trackFilter, jobId);
     }
@@ -117,8 +119,7 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
                 .map(record -> {
                     TmdbEntity tmdb = record.getTmdb();
                     if (tmdb == null) {
-                        log.debug("[{}] No TMDB data — skipping enrichment", jobId);
-                        return null;
+                        return new MediaNamingInfo(record.getName(), null, null, null, null, null);
                     }
 
                     String title = tmdb.getTitle() != null && !tmdb.getTitle().isBlank()
@@ -159,28 +160,46 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
 
     private Path doEnrich(Path inputFile, MediaNamingInfo namingInfo, Integer season, Integer episode,
                           TrackFilter filter, String jobId) {
+        Path posterFile = null;
+        Path outputFile = null;
+        boolean completed = false;
         try {
-            Path posterFile = downloadImage(namingInfo.posterPath(), jobId);
-            Path outputFile = resolveOutputPath(inputFile, namingInfo.title(), namingInfo.seriesTitle(), season, episode, namingInfo.episodeName());
+            posterFile = downloadImage(namingInfo.posterPath(), jobId);
+            Path desiredOutput = resolveOutputPath(inputFile, namingInfo.title(), namingInfo.seriesTitle(), season, episode, namingInfo.episodeName());
+            outputFile = desiredOutput.equals(inputFile) || Files.exists(desiredOutput)
+                    ? Files.createTempFile(inputFile.getParent(), "enriched-", "." + extension(inputFile.getFileName().toString()))
+                    : desiredOutput;
 
             // ── ONE FFmpeg pass ───────────────────────────────────────────
             String globalTitle = buildGlobalTitle(namingInfo, season, episode);
             runFfmpegOnePass(inputFile, posterFile, outputFile, globalTitle, namingInfo.overview(), filter, jobId);
+            if (!Files.isRegularFile(outputFile) || Files.size(outputFile) == 0) {
+                throw new IOException("FFmpeg did not produce a non-empty output file");
+            }
             // ─────────────────────────────────────────────────────────────
 
             if (!outputFile.equals(inputFile)) {
                 Files.deleteIfExists(inputFile);
             }
-            if (posterFile != null) {
-                Files.deleteIfExists(posterFile);
-            }
-
+            completed = true;
             log.info("[{}] Enrichment complete → {}", jobId, outputFile.getFileName());
             return outputFile;
 
         } catch (Exception e) {
-            log.error("[{}] TMDB enrichment failed (non-fatal): {}", jobId, e.getMessage());
-            return inputFile;
+            log.error("[{}] Media enrichment failed: {}", jobId, e.getMessage(), e);
+            throw new IllegalStateException("Media enrichment failed: " + e.getMessage(), e);
+        } finally {
+            deleteProcessingArtifact(posterFile, jobId);
+            if (!completed) deleteProcessingArtifact(outputFile, jobId);
+        }
+    }
+
+    private void deleteProcessingArtifact(Path path, String jobId) {
+        if (path == null) return;
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException e) {
+            log.warn("[{}] Could not clean processing artifact {}", jobId, path, e);
         }
     }
 
@@ -211,6 +230,11 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
             List<TrackFilter.TrackInfo> all = filter.getAllAudioTracks();
             if (all == null || all.isEmpty()) return;
             for (int idx = 0; idx < all.size(); idx++) {
+                TrackFilter.TrackInfo track = all.get(idx);
+                if (track.lang() != null && !track.lang().isBlank()) {
+                    cmd.addAll(List.of("-metadata:s:a:" + idx, "language=" + track.lang()));
+                }
+                cmd.addAll(List.of("-disposition:a:" + idx, track.defaultTrack() ? "default" : "0"));
                 String title = buildAudioTitle(all.get(idx));
                 if (!title.isBlank()) {
                     cmd.addAll(List.of("-metadata:s:a:" + idx, "title=" + title));
@@ -259,16 +283,26 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
      */
     private void applySubtitleTrackMetadata(List<String> cmd, TrackFilter filter) {
         if (filter == null) return;
+        if (filter.isRemoveAllSubtitles() && filter.getKeepSubtitleLanguages() == null) return;
         // empty keepSubtitleLanguages = remove all — no output streams to annotate
         if (filter.getKeepSubtitleLanguages() != null && filter.getKeepSubtitleLanguages().isEmpty()) return;
 
         boolean hasLangFilter = filter.getKeepSubtitleLanguages() != null;
 
         if (!hasLangFilter) {
-            // null = keep all subtitles in source order — set titles only
+            // Keep languages and forced flags after disabling source stream metadata.
             List<TrackFilter.TrackInfo> all = filter.getAllSubTracks();
             if (all == null || all.isEmpty()) return;
             for (int idx = 0; idx < all.size(); idx++) {
+                TrackFilter.TrackInfo track = all.get(idx);
+                if (track.lang() != null && !track.lang().isBlank()) {
+                    cmd.addAll(List.of("-metadata:s:s:" + idx, "language=" + track.lang()));
+                }
+                String disposition = track.forced() ? "forced" : "0";
+                if (!filter.isNoDefaultSubtitle() && track.defaultTrack()) {
+                    disposition = track.forced() ? "default+forced" : "default";
+                }
+                cmd.addAll(List.of("-disposition:s:" + idx, disposition));
                 String title = buildSubTitle(all.get(idx));
                 if (!title.isBlank()) {
                     cmd.addAll(List.of("-metadata:s:s:" + idx, "title=" + title));
@@ -292,9 +326,11 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
                 if (!title.isBlank()) {
                     cmd.addAll(List.of("-metadata:s:s:" + idx, "title=" + title));
                 }
-                if (filter.isNoDefaultSubtitle()) {
-                    cmd.addAll(List.of("-disposition:s:" + idx, "0"));
+                String disposition = info != null && info.forced() ? "forced" : "0";
+                if (!filter.isNoDefaultSubtitle() && info != null && info.defaultTrack()) {
+                    disposition = info.forced() ? "default+forced" : "default";
                 }
+                cmd.addAll(List.of("-disposition:s:" + idx, disposition));
                 idx++;
             }
         }
@@ -362,10 +398,10 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
             cmd.addAll(List.of("-i", poster.toAbsolutePath().toString()));
         }
 
-        // Drop ALL source metadata — global AND per-stream (an unscoped -map_metadata -1
-        // disables both). This strips release-group / site tags; the track languages,
+        // Disable global, stream and chapter metadata independently. Track languages,
         // titles and global title/description we want are re-added explicitly below.
         cmd.addAll(List.of("-map_metadata", "-1"));
+        cmd.addAll(List.of("-map_metadata:s", "-1", "-map_chapters", "-1"));
 
         boolean hasFilter = filter != null && filter.hasAnyFilter();
 
@@ -406,6 +442,9 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
         }
 
         cmd.addAll(List.of("-c", "copy"));
+        if (inputName.endsWith(".mp4") || inputName.endsWith(".m4v") || inputName.endsWith(".mov")) {
+            cmd.addAll(List.of("-movflags", "+faststart"));
+        }
 
         if (posterAsInput) {
             cmd.addAll(List.of("-disposition:v:1", "attached_pic"));

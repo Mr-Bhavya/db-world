@@ -101,10 +101,8 @@ export default function IngestionForm({
   const [serverFileNames, setServerFileNames] = useState([]);
   const [serverBrowserOpen, setServerBrowserOpen] = useState(false);
   const [deviceFiles, setDeviceFiles] = useState([]);
-  const [sourceDuplicateOverride, setSourceDuplicateOverride] = useState(false);
   const [uploadLocationId, setUploadLocationId] = useState('');
   const deviceInputRef = useRef(null);
-  const [duplicateOverrides, setDuplicateOverrides] = useState(() => new Set());
 
   // In dialog / rerun-with-edit mode the caller passes a form-shaped snapshot;
   // otherwise start from the empty defaults.
@@ -222,7 +220,6 @@ export default function IngestionForm({
   }, [fileLocations, uploadLocationId]);
 
   useEffect(() => {
-    setSourceDuplicateOverride(false);
   }, [sourceMode, serverPath, serverFileNames.length, deviceFiles.length]);
 
   // Pre-select the record when we arrived here from a record's "Add media files" button. Consumed
@@ -288,12 +285,10 @@ export default function IngestionForm({
   const handleReset = useCallback(() => {
     reset(defaults);
     clearTransientState();
-    setDuplicateOverrides(new Set());
     setDeviceFiles([]);
     setServerPath('');
     setServerFileNames([]);
     setSourceMode('url');
-    setSourceDuplicateOverride(false);
   }, [reset, clearTransientState, defaults]);
 
   const handleTorrentFile = useCallback((e) => {
@@ -361,18 +356,6 @@ export default function IngestionForm({
         .filter((u) => u.url);
 
       const uris = validUrls.map((u) => u.url);
-      const blockedDuplicate = validUrls.some((entry) => {
-        const originalIndex = entry.originalIndex;
-        return duplicateWarnings[originalIndex] && !duplicateOverrides.has(originalIndex);
-      });
-      if (blockedDuplicate) {
-        notify.warning('Review duplicate warnings or choose Add anyway before submitting');
-        return;
-      }
-      if (sourceMode !== 'url' && sourceDuplicateMatches.length > 0 && !sourceDuplicateOverride) {
-        notify.warning('Review the matching media warning or choose Add anyway');
-        return;
-      }
 
       if (!submitOverride && sourceMode === 'server' && !serverPath) {
         notify.warning('Select a server file or folder');
@@ -392,9 +375,7 @@ export default function IngestionForm({
 
       const sharedOptions = {
         recordId: data.record?.id ?? null,
-        allowDuplicate: sourceMode === 'url'
-          ? (validUrls.some(entry => duplicateOverrides.has(entry.originalIndex)) ? true : undefined)
-          : sourceDuplicateOverride,
+        allowDuplicate: true,
         onlyAudio: isYtMode ? !!data.audioOnly : false,
         extract: !!data.extract,
         urlProtected: !!data.useAuth,
@@ -605,8 +586,6 @@ export default function IngestionForm({
       queueJobsSequentially,
       handleReset,
       setActiveTab,
-      duplicateWarnings,
-      duplicateOverrides,
       onSubmitted,
       submitOverride,
       sourceMode,
@@ -615,8 +594,6 @@ export default function IngestionForm({
       fileLocations,
       uploadLocationId,
       uploadManager,
-      sourceDuplicateMatches,
-      sourceDuplicateOverride,
     ]
   );
 
@@ -780,11 +757,11 @@ export default function IngestionForm({
                 </ToggleButtonGroup>}
 
                 {sourceMode !== 'url' && sourceDuplicateMatches.length > 0 && (
-                  <Alert severity={sourceDuplicateOverride ? 'info' : 'warning'} variant="outlined">
+                  <Alert severity="info" variant="outlined">
                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
                       <Box flex={1} minWidth={0}>
                         <Typography variant="caption" fontWeight={800} display="block">
-                          {sourceDuplicateOverride ? 'Duplicate override enabled' : 'Possible duplicate media'}
+                          Existing similar media
                         </Typography>
                         {sourceDuplicateMatches.map(({ candidate, match }) => (
                           <Typography key={`${candidate}-${match.id}`} variant="caption" color="text.secondary" display="block" sx={{ wordBreak: 'break-word' }}>
@@ -792,10 +769,7 @@ export default function IngestionForm({
                           </Typography>
                         ))}
                       </Box>
-                      <Button size="small" onClick={() => setSourceDuplicateOverride(value => !value)}
-                        variant={sourceDuplicateOverride ? 'outlined' : 'contained'}>
-                        {sourceDuplicateOverride ? 'Undo override' : 'Add anyway'}
-                      </Button>
+                      <Typography variant="caption">This import will be kept as a separate version without replacing existing files.</Typography>
                     </Stack>
                   </Alert>
                 )}
@@ -827,13 +801,6 @@ export default function IngestionForm({
                         watchedSeason={season}
                         compact={isSmDown}
                         duplicateWarning={duplicateWarnings[index]}
-                        duplicateAllowed={duplicateOverrides.has(index)}
-                        onAllowDuplicate={() => setDuplicateOverrides(current => {
-                          const next = new Set(current);
-                          if (next.has(index)) next.delete(index);
-                          else next.add(index);
-                          return next;
-                        })}
                       />
                     ))}
                   </Stack>
@@ -926,7 +893,7 @@ export default function IngestionForm({
                     <Stack spacing={1}>
                       <Typography variant="body2" fontWeight={750}>Server file or folder</Typography>
                       <Typography variant="caption" color="text.secondary">
-                        Media files enter the same extraction, FFmpeg, MediaInfo, and duplicate checks as downloaded jobs.
+                        Media files enter the same extraction, FFmpeg and MediaInfo processing as downloaded jobs. Repeated imports are kept as separate versions.
                       </Typography>
                       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
                         <TextField

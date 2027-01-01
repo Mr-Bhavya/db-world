@@ -83,6 +83,9 @@ export const getJobStatus = async () => {
 
 export const getJobDetails = async (jobId) => {
   const res = await axiosInstance.get(`/api/ingestion/${jobId}/details`);
+  if (res.data?.success === false) {
+    throw new Error(res.data.message || 'Failed to load job details');
+  }
   return res.data?.data ?? res.data;
 };
 
@@ -106,7 +109,10 @@ export const getJobReport = async (jobId) => {
 
 export const getJobHistory = async (query = {}) => {
   const res = await axiosInstance.get('/api/ingestion/history', { params: toHistoryParams(query) });
-  return res.data;
+  if (res.data?.success === false) {
+    throw new Error(res.data.message || 'Failed to load job history');
+  }
+  return res.data?.data ?? res.data;
 };
 
 export const getJobHistoryByRecord = async (recordId) => {

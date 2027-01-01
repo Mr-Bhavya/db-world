@@ -32,6 +32,8 @@ public interface TrackingService {
     void updateJobMeta(String jobId, String sourceType, String fileName, String uri,
                        Long recordId, String recordName);
 
+    void updateFileName(String jobId, String fileName);
+
     void fail(String jobId, String reason);
 
     void complete(String jobId);

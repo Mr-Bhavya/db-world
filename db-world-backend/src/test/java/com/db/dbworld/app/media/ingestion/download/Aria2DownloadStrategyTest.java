@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,6 +32,35 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class Aria2DownloadStrategyTest {
+
+    @Test
+    void resolvedFilename_switchesBackToLightweightPolling() {
+        Aria2RpcService rpc = mock(Aria2RpcService.class);
+        FileStorageService fs = mock(FileStorageService.class);
+        TrackingService tracking = mock(TrackingService.class);
+        IngestionJobStore store = mock(IngestionJobStore.class);
+        IngestionRequest request = new IngestionRequest();
+        request.setAdoptGid("g-name");
+        IngestionContext context = new IngestionContext();
+        context.setJobId("job-name");
+        context.setRequest(request);
+        when(fs.resolveTempDir(context)).thenReturn(Path.of("tmp"));
+        when(store.getGid("job-name")).thenReturn(Optional.of("g-name"));
+        Aria2StatusParam active = new Aria2StatusParam();
+        active.setStatus("active");
+        active.setFiles(List.of(new Aria2File(1L, "/tmp/movie.mkv", 100L, 20L, true, null)));
+        Set<String> nameKeys = Aria2StatusKeys.merge(Aria2StatusKeys.POLL_KEYS, Set.of(Aria2StatusKeys.FILES));
+        when(rpc.tellStatus("g-name", nameKeys)).thenReturn(active);
+        Aria2StatusParam removed = new Aria2StatusParam();
+        removed.setStatus("removed");
+        when(rpc.tellStatus("g-name", Aria2StatusKeys.POLL_KEYS)).thenReturn(removed);
+
+        new Aria2DownloadStrategy(rpc, fs, tracking, store, mock(IngestionDownloadQueue.class)).download(context);
+
+        verify(tracking).updateFileName("job-name", "movie.mkv");
+        verify(rpc).tellStatus("g-name", nameKeys);
+        verify(rpc).tellStatus("g-name", Aria2StatusKeys.POLL_KEYS);
+    }
 
     @Test
     void recoveredJob_adoptsExistingGidWithoutReAddingOrQueueing() {
@@ -84,13 +114,16 @@ class Aria2DownloadStrategyTest {
         Aria2StatusParam err = new Aria2StatusParam();
         err.setStatus("error");
         err.setErrorCode(3);
-        when(rpc.tellStatus(eq("g1"), eq(Aria2StatusKeys.POLL_KEYS))).thenReturn(err);
+        err.setFiles(List.of(new Aria2File(1L, "/tmp/movie.mkv", 100L, 20L, true, null)));
+        when(rpc.tellStatus(eq("g1"), eq(Aria2StatusKeys.merge(
+                Aria2StatusKeys.POLL_KEYS, Set.of(Aria2StatusKeys.FILES))))).thenReturn(err);
 
         DownloadResult result = strategy.download(ctx);
 
         assertFalse(result.isSuccess());
         assertTrue(result.getErrorMessage().contains("404"), result.getErrorMessage());
         verify(rpc).removeDownloadResult("g1");
+        verify(tracking).updateFileName("job-2", "movie.mkv");
     }
 
     @Test

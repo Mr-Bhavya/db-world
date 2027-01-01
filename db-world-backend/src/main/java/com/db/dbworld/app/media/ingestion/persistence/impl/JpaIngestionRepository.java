@@ -6,6 +6,7 @@ import com.db.dbworld.app.media.ingestion.model.IngestionContext;
 import com.db.dbworld.app.media.ingestion.persistence.IngestionRepository;
 import com.db.dbworld.app.media.ingestion.repository.IngestionJobRepository;
 import com.db.dbworld.app.media.ingestion.tracking.MirrorStatus;
+import com.db.dbworld.app.media.ingestion.tracking.TrackingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.context.annotation.Primary;
@@ -30,6 +31,7 @@ public class JpaIngestionRepository implements IngestionRepository {
 
     private final IngestionJobRepository jobRepository;
     private final ObjectMapper objectMapper;
+    private final TrackingService trackingService;
 
     @Override
     public void save(IngestionContext context) {
@@ -59,6 +61,7 @@ public class JpaIngestionRepository implements IngestionRepository {
                 entity.setReviewTracks(context.getRequest().getReviewTracks());
                 entity.setExpectedSize(context.getRequest().getExpectedSize());
                 entity.setLocalFilePath(context.getRequest().getLocalFilePath());
+                entity.setUrlProtected(context.getRequest().getUrlProtected());
                 entity.setPlaylistItemCount(context.getRequest().getPlaylistItems() != null
                         ? context.getRequest().getPlaylistItems().size() : 0);
                 if (context.getRequest().getPlaylistItems() != null) {
@@ -80,6 +83,19 @@ public class JpaIngestionRepository implements IngestionRepository {
                 entity.setGid(context.getDownload().getGid());
                 entity.setDownloadedBytes(context.getDownload().getSize());
                 entity.setTotalBytes(context.getDownload().getSize());
+            }
+
+            Object snapshot = trackingService.getAll().get(context.getJobId());
+            if (snapshot instanceof java.util.Map<?, ?> summary) {
+                entity.setTrackingSnapshotJson(objectMapper.writeValueAsString(summary));
+                if (summary.get("transfer") instanceof java.util.Map<?, ?> transfer) {
+                    if (transfer.get("downloaded") instanceof Number downloaded) {
+                        entity.setDownloadedBytes(downloaded.longValue());
+                    }
+                    if (transfer.get("total") instanceof Number total) {
+                        entity.setTotalBytes(total.longValue());
+                    }
+                }
             }
 
             if (context.getProcessing() != null

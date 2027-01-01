@@ -22,7 +22,7 @@ import {
 import { useT } from '@shared/theme';
 import { adminSurface } from '@features/admin/adminUi';
 import {
-  ArticleRounded as Article,
+  InfoOutlined,
   DeleteRounded as Delete,
   FolderRounded as Folder,
   HttpRounded as Http,
@@ -44,7 +44,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { useJobHistory } from '../hooks/useJobHistory';
 import { deleteJob } from '../services/ingestionApi';
-import LogViewerDrawer from '../jobs/LogViewerDrawer';
+import JobInfoDialog from '../jobs/JobInfoDialog';
 import RerunEditDialog from '../jobs/RerunEditDialog';
 import ConfirmDialog from '@features/admin/filemanager/components/ConfirmDialog';
 import { formatEta, formatSize } from '../utils/format';
@@ -226,7 +226,7 @@ const GridEmptyOverlay = memo(function GridEmptyOverlay({ search, onClear }) {
 
 
 // Mobile history row — a compact card (a data grid is unusable on a phone).
-function HistoryCard({ row, deleting, onRerun, onLogs, onDelete, T, S }) {
+function HistoryCard({ row, deleting, onRerun, onDetails, onDelete, T, S }) {
   const Icon = SOURCE_ICONS[row.sourceType] ?? Http;
   const isYt = row.sourceType === 'YOUTUBE';
   const label = safeFileName(row);
@@ -271,8 +271,9 @@ function HistoryCard({ row, deleting, onRerun, onLogs, onDelete, T, S }) {
       <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1 }}>
         <Button size="small" variant="outlined" startIcon={<Replay fontSize="small" />}
           onClick={onRerun} sx={{ minHeight: 40, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Rerun</Button>
-        <Button size="small" variant="text" startIcon={<Article fontSize="small" />}
-          onClick={onLogs} sx={{ minHeight: 40, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Logs</Button>
+        <Button size="small" color="inherit" variant="text" startIcon={<InfoOutlined fontSize="small" />}
+          onClick={onDetails} aria-label="Open job details and logs"
+          sx={{ minHeight: 40, borderRadius: 999, textTransform: 'none', fontWeight: 700 }}>Details</Button>
         <Box sx={{ flex: 1 }} />
         <IconButton color="error" onClick={onDelete} disabled={deleting} aria-label="Delete job"
           sx={{ width: 44, height: 44 }}>
@@ -315,7 +316,7 @@ export default function JobHistory() {
 
   const qc = useQueryClient();
 
-  const [logJobId, setLogJobId] = useState(null);
+  const [detailsJob, setDetailsJob] = useState(null);
   const [rerunEditJobId, setRerunEditJobId] = useState(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -569,10 +570,10 @@ export default function JobHistory() {
               />
 
               <HistoryActionButton
-                title="Logs"
-                onClick={() => setLogJobId(id)}
+                title="Job details and logs"
+                onClick={() => setDetailsJob(row)}
                 disabled={del}
-                icon={<Article fontSize="small" />}
+                icon={<InfoOutlined fontSize="small" />}
               />
 
               <HistoryActionButton
@@ -697,7 +698,7 @@ export default function JobHistory() {
                   row={row}
                   deleting={!!busy[`${row.jobId}_Delete`]}
                   onRerun={() => setRerunEditJobId(row.jobId)}
-                  onLogs={() => setLogJobId(row.jobId)}
+                  onDetails={() => setDetailsJob(row)}
                   onDelete={() => setConfirmDelete(row)}
                   T={T}
                   S={S}
@@ -794,11 +795,7 @@ export default function JobHistory() {
         onClose={() => setConfirmDelete(null)}
       />
 
-      <LogViewerDrawer
-        jobId={logJobId}
-        open={!!logJobId}
-        onClose={() => setLogJobId(null)}
-      />
+      {detailsJob && <JobInfoDialog job={detailsJob} open onClose={() => setDetailsJob(null)} />}
 
       <RerunEditDialog
         jobId={rerunEditJobId}

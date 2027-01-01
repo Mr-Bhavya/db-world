@@ -66,18 +66,21 @@ export function videoSpecs(info) {
 }
 
 /** File rows: what the container is and how big it is. */
-export function fileSpecs(info) {
+export function fileSpecs(info, { diagnostics = false } = {}) {
   const g = info?.general;
   if (!g) return [];
   return kept([
     ['Container',       join(g.format, g.formatVersion)],
-    ['Original file',   g.originalFileName && g.originalFileName !== g.fileName ? g.originalFileName : null],
     ['Size',            g.fileSize],
     ['Overall bitrate', g.overallBitrate],
     ['Duration',        durationText(g.duration)],
-    ['Encoder',         g.encodedLibrary || g.encodedApplication],
-    ['Release group',   info?.technicalInfo?.releaseGroup || getReleaseGroup(g.originalFileName || g.fileName)],
-    ['Fast start',      g.isStreamable ? 'Yes' : null],
+    ['Fast start',      g.fastStart ? 'Yes' : null],
+    ...(diagnostics ? [
+      ['Filename', g.fileName],
+      ['Original file', g.originalFileName && g.originalFileName !== g.fileName ? g.originalFileName : null],
+      ['Encoder', g.encodedLibrary || g.encodedApplication],
+      ['Release group', info?.technicalInfo?.releaseGroup || getReleaseGroup(g.originalFileName || g.fileName)],
+    ] : []),
   ]);
 }
 
@@ -92,7 +95,8 @@ export function sourceOverview(info) {
 
   return {
     originalFileName: fileName,
-    videoSource: technical?.videoSource || fallback.video,
+    videoSource: technical ? technical.videoSource : fallback.video,
+    videoPlatforms: technical?.videoPlatforms || [],
     platforms: technical?.platforms || [],
     presentationTags: technical?.presentationTags || getSourceTags(fileName).filter(
       tag => ['DS4K', 'IMAX'].includes(tag),
@@ -105,11 +109,71 @@ export function sourceOverview(info) {
         track: index + 1,
         language: track.language || 'Unknown language',
         title: track.title || '',
-        source: stored?.source || (index === 0 ? fallback.audio : null),
-        platforms: stored?.platforms || (index === 0 && fallback.audio ? fallback.platforms : []),
+        source: stored ? stored.source : (!technical && audioTracks.length === 1 ? fallback.audio : null),
+        platforms: stored?.platforms || [],
       };
     }),
   };
+}
+
+export function sourceSpecs(info) {
+  const source = sourceOverview(info);
+  return kept([
+    ['Video source', join(...source.videoPlatforms, source.videoSource)],
+    ['Presentation', source.presentationTags.join(', ')],
+  ]);
+}
+
+export function audioSourceLabel(info, index) {
+  const source = sourceOverview(info).audioSources[index];
+  return join(...(source?.platforms || []), source?.source);
+}
+
+// Runtime track ordering is not guaranteed to match the persisted track ordering.
+export function audioMetadataIndices(runtime, metadata) {
+  const language = (track) => {
+    const value = String(track?.language || '').trim();
+    return value && !/^(unknown|und|undefined)$/i.test(value)
+      ? String(CommonServices.getLanguageName(value)).toLowerCase() : '';
+  };
+  const runtimeLanguages = runtime.map(language);
+  const metadataLanguages = metadata.map(language);
+  return runtimeLanguages.map((value) => {
+    if (!value || runtimeLanguages.filter(v => v === value).length !== 1
+      || metadataLanguages.filter(v => v === value).length !== 1) return null;
+    return metadataLanguages.indexOf(value);
+  });
+}
+
+export function bridgeAudioInfo(info, audio = info?.audio || []) {
+  const sources = sourceOverview({ ...info, audio }).audioSources;
+  return audio.map((a, i) => {
+    const raw = String(a.formatCommercial || a.format || a.codecId || '').toUpperCase();
+    const codec = raw.includes('EAC3') || raw.includes('E-AC-3') || raw.includes('E-AC3') ? 'E-AC3'
+      : raw.includes('TRUEHD') || raw.includes('TRUE-HD') ? 'TrueHD'
+        : raw.includes('DTS-HD') || raw.includes('DTSHD') ? 'DTS-HD'
+          : raw.includes('DTS') ? 'DTS'
+            : raw.includes('AC-3') || raw.includes('AC3') ? 'AC3'
+              : raw.includes('AAC') ? 'AAC'
+                : raw.includes('OPUS') ? 'Opus'
+                  : raw.includes('FLAC') ? 'FLAC'
+                    : raw.includes('MP3') || raw.includes('MPEG AUDIO') ? 'MP3'
+                      : raw.includes('PCM') ? 'PCM' : (a.format || '');
+    const channels = Number(a.channels);
+    const channelLabel = channels >= 8 ? '7.1' : channels >= 6 ? '5.1'
+      : channels === 2 ? 'Stereo' : channels === 1 ? 'Mono' : '';
+    const rate = Number(a.bitRate);
+    const bitrate = Number.isFinite(rate) && rate > 0 ? `${Math.round(rate / 1000)} kbps`
+      : (typeof a.bitRate === 'string' ? a.bitRate.trim() : '');
+    const hz = Number(a.sampleRate ?? a.samplingRate);
+    const sampleRate = hz > 0 ? `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)} kHz` : '';
+    const source = sources[i];
+    return {
+      name: a.language || a.title || `Audio ${i + 1}`,
+      detail: [codec, channelLabel, bitrate, sampleRate,
+        join(...(source?.platforms || []), source?.source)].filter(Boolean).join(' · '),
+    };
+  });
 }
 
 /**

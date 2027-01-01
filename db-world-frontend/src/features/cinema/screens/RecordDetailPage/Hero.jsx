@@ -194,7 +194,9 @@ function RailAction({ label, active, activeColor, onClick, children }) {
         transition: 'color .18s',
       }}
     >
-      {children}
+      <Box component="span" sx={{ width: 44, height: 44, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+        {children}
+      </Box>
       <Typography component="span" sx={{
         fontSize: '0.6rem', fontWeight: 700, letterSpacing: 0.2,
         color: 'inherit', whiteSpace: 'nowrap',

@@ -57,7 +57,7 @@ public class MediaAdminController {
 
     @GetMapping("/files/{id}")
     public ResponseEntity<ApiResponse<MediaFileDto>> getMediaFileById(@PathVariable String id) {
-        return mediaInfoService.getById(id)
+        return mediaInfoService.getAdminById(id)
                 .map(dto -> ResponseEntity.ok(ApiResponse.success(dto)))
                 .orElse(ResponseEntity.status(HttpStatus.NOT_FOUND)
                         .body(ApiResponse.error(404, "MediaFile not found: " + id, (MediaFileDto) null)));

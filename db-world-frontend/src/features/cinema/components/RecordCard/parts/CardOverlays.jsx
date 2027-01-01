@@ -317,30 +317,6 @@ export const WideHoverOverlay = ({ record, interaction, goPlay, onWatchlist, onL
   </Box>
 );
 
-// Default compact hover overlay (poster/standard/jumbo, on the card itself).
-export const CompactHoverOverlay = ({ record }) => (
-  <Box sx={{
-    position: 'absolute', inset: 0,
-    background: 'linear-gradient(to top, rgba(0,0,0,.85) 0%, rgba(0,0,0,.1) 55%, transparent 100%)',
-    display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', p: 0.8,
-  }}>
-    <Typography sx={{
-      color: '#fff', fontWeight: 700, fontSize: 'clamp(0.65rem, 2vw, 0.9rem)', lineHeight: 1.3, mb: 0.3,
-      display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-    }}>
-      {record.title}
-    </Typography>
-    {record.voteAverage > 0 && (
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.3 }}>
-        <Star sx={{ fontSize: 10, color: '#46d369' }} />
-        <Typography sx={{ color: '#46d369', fontSize: 'clamp(0.6rem, 1.5vw, 0.78rem)', fontWeight: 700 }}>
-          {Number(record.voteAverage).toFixed(1)}
-        </Typography>
-      </Box>
-    )}
-  </Box>
-);
-
 // "Watched" pill badge (top-right).
 export const WatchedBadge = () => (
   <Box sx={{

@@ -1,12 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import {
   AutoAwesomeRounded,
   BusinessRounded,
+  ExpandLessRounded,
+  ExpandMoreRounded,
   InfoOutlined,
   PublicRounded,
   RecommendRounded,
-  VerifiedOutlined,
 } from '@mui/icons-material';
 import { alpha } from '@mui/material/styles';
 import { motion } from 'framer-motion';
@@ -25,6 +26,8 @@ export default function OverviewSection({ record }) {
   const T = useT();
   const navigate = useNavigate();
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const aiDetailsId = useId();
   const tmdb = record?.tmdb ?? {};
   const isMovie = record?.type === 'MOVIE';
   const providers = useMemo(() => tmdb.providers ?? [], [tmdb.providers]);
@@ -196,7 +199,7 @@ export default function OverviewSection({ record }) {
                 {aiVerdict && (
                   <Chip
                     label={aiVerdict.label}
-                    icon={<VerifiedOutlined />}
+                    icon={<AutoAwesomeRounded />}
                     size="small"
                     sx={{
                       color: aiVerdict.color,
@@ -209,64 +212,9 @@ export default function OverviewSection({ record }) {
                 )}
               </Box>
 
-              <Box sx={{
-                display: 'grid',
-                gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
-                gap: { xs: 1.25, sm: 1.5 },
-                mt: 2,
-              }}>
-                <Box sx={{
-                  p: { xs: 1.5, md: 1.75 },
-                  borderRadius: 2,
-                  bgcolor: alpha(T.success, 0.075),
-                  border: `1px solid ${alpha(T.success, 0.16)}`,
-                }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, color: T.success }}>
-                    <RecommendRounded aria-hidden="true" sx={{ fontSize: 17 }} />
-                    <Typography sx={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: 1, fontWeight: 800 }}>
-                      Best for
-                    </Typography>
-                  </Box>
-                  <Typography sx={{
-                    color: T.textMuted,
-                    mt: 0.75,
-                    lineHeight: 1.6,
-                    fontSize: { xs: '0.88rem', md: '0.9rem' },
-                  }}>
-                    {record.aiBestFor || 'Not enough title-specific evidence yet.'}
-                  </Typography>
-                </Box>
-                <Box sx={{
-                  p: { xs: 1.5, md: 1.75 },
-                  borderRadius: 2,
-                  bgcolor: alpha(T.warning, 0.065),
-                  border: `1px solid ${alpha(T.warning, 0.16)}`,
-                }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, color: T.warning }}>
-                    <InfoOutlined aria-hidden="true" sx={{ fontSize: 17 }} />
-                    <Typography sx={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: 1, fontWeight: 800 }}>
-                      Consider
-                    </Typography>
-                  </Box>
-                  <Typography sx={{
-                    color: T.textMuted,
-                    mt: 0.75,
-                    lineHeight: 1.6,
-                    fontSize: { xs: '0.88rem', md: '0.9rem' },
-                  }}>
-                    {record.aiConsiderations || 'No important limitation was identified.'}
-                  </Typography>
-                </Box>
-              </Box>
-
-              <Box sx={{
-                mt: 2,
-                p: { xs: 1.5, md: 1.75 },
-                borderRadius: 2,
-                border: `1px solid ${alpha(T.teal, 0.16)}`,
-                bgcolor: alpha(T.text, 0.025),
-              }}>
-                {record.editorialNote.split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => (
+              <Box sx={{ mt: 1.5 }}>
+                {record.editorialNote.split(/\n\s*\n/).filter(Boolean)
+                  .filter((_, index) => aiOpen || index === 0).map((paragraph, index) => (
                   <Typography
                     key={index}
                     sx={{
@@ -275,37 +223,50 @@ export default function OverviewSection({ record }) {
                       fontSize: { xs: '0.91rem', md: '0.97rem' },
                       mt: index ? 1.25 : 0,
                       whiteSpace: 'pre-line',
+                      overflowWrap: 'anywhere',
+                      ...(!aiOpen ? { display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}),
                     }}
                   >
-                    {paragraph}
+                    {paragraph.split(/(\*\*[^*\n]+\*\*)/g).map((part, partIndex) => (
+                      part.startsWith('**') && part.endsWith('**')
+                        ? <strong key={partIndex}>{part.slice(2, -2)}</strong>
+                        : part
+                    ))}
                   </Typography>
                 ))}
               </Box>
 
-              <Box sx={{
-                mt: 2,
-                pt: 1.5,
-                borderTop: `1px solid ${alpha(T.text, 0.08)}`,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1,
-                flexWrap: 'wrap',
-              }}>
-                {Number.isInteger(record.aiQualityScore) && (
-                  <Chip
-                    label={`Evidence confidence: ${record.aiQualityScore}/100`}
-                    size="small"
-                    sx={{
-                      bgcolor: alpha(T.text, 0.06),
-                      color: T.textMuted,
-                      fontSize: '0.7rem',
-                      fontWeight: 700,
-                    }}
-                  />
-                )}
-                <Typography sx={{ color: T.textFaint, fontSize: '0.68rem', lineHeight: 1.5 }}>
-                  AI-assisted from public catalogue facts and review themes — not a user score or enjoyment guarantee.
-                </Typography>
+              <Button
+                size="small"
+                aria-expanded={aiOpen}
+                aria-controls={aiDetailsId}
+                onClick={() => setAiOpen((open) => !open)}
+                endIcon={aiOpen ? <ExpandLessRounded /> : <ExpandMoreRounded />}
+                sx={{ color: T.teal, minHeight: 44, px: 0, textTransform: 'none', fontWeight: 700 }}
+              >
+                {aiOpen ? 'Show less' : 'Read AI take'}
+              </Button>
+              <Box id={aiDetailsId} hidden={!aiOpen}>
+                {[
+                  { label: 'Best for', text: record.aiBestFor, Icon: RecommendRounded },
+                  { label: 'Consider', text: record.aiConsiderations, Icon: InfoOutlined },
+                ].filter(({ text }) => text?.trim()).map(({ label, text, Icon }) => (
+                  <Box key={label} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, mt: 1 }}>
+                    <Icon aria-hidden="true" sx={{ color: T.teal, fontSize: 19, mt: 0.25 }} />
+                    <Typography sx={{ color: T.textMuted, fontSize: '0.88rem', lineHeight: 1.6, overflowWrap: 'anywhere' }}>
+                      <strong>{label}:</strong> {text}
+                    </Typography>
+                  </Box>
+                ))}
+                <Box sx={{ mt: 1.5, pt: 1.5, borderTop: `1px solid ${alpha(T.text, 0.08)}` }}>
+                  {Number.isInteger(record.aiQualityScore) && (
+                    <Chip label={`Evidence confidence: ${record.aiQualityScore}/100`} size="small"
+                      sx={{ bgcolor: alpha(T.text, 0.06), color: T.textMuted, fontSize: '0.7rem', fontWeight: 700, mb: 0.75 }} />
+                  )}
+                  <Typography sx={{ color: T.textFaint, fontSize: '0.68rem', lineHeight: 1.5 }}>
+                    AI-assisted from public catalogue facts and review themes, not a user score or enjoyment guarantee.
+                  </Typography>
+                </Box>
               </Box>
             </SectionCard>
           ) : (

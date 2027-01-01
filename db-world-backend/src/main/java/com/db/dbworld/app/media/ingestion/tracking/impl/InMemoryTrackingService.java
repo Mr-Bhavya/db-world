@@ -93,6 +93,10 @@ public class InMemoryTrackingService implements TrackingService {
     public void updateProgress(String jobId, ProgressSnapshot progress) {
         JobState state = getOrCreate(jobId);
         state.progress.set(progress);
+        if (progress != null && (progress.phase() == null || "downloading".equals(progress.phase())
+                || progress.phase().startsWith("aria2-"))) {
+            state.transfer.set(progress);
+        }
         // Route ffmpeg timeline progress to the active file's FFMPEG sub-step. Within a job,
         // files are processed sequentially (only one active at a time), so currentFile is
         // unambiguous. Skipped during EXTRACT (no file active yet) and download (bytes phase).
@@ -171,6 +175,11 @@ public class InMemoryTrackingService implements TrackingService {
         state.uri        = uri;
         state.recordId   = recordId;
         state.recordName = recordName;
+    }
+
+    @Override
+    public void updateFileName(String jobId, String fileName) {
+        getOrCreate(jobId).fileName = fileName;
     }
 
     @Override
@@ -299,6 +308,7 @@ public class InMemoryTrackingService implements TrackingService {
         map.put("recordId",   state.recordId);
         if (state.recordName != null) map.put("recordName", state.recordName);
         map.put("startTime",  state.startTime);
+        map.put("completedAt", state.finishedAt);
 
         long now = System.currentTimeMillis();
         long wallElapsed = (state.finishedAt != null ? state.finishedAt : now) - state.startTime;
@@ -313,6 +323,14 @@ public class InMemoryTrackingService implements TrackingService {
         map.put("lastUpdatedAt", now);
 
         if (state.failReason != null) map.put("failReason", state.failReason);
+        ProgressSnapshot transfer = state.transfer.get();
+        if (transfer != null) {
+            map.put("transfer", Map.of(
+                    "downloaded", transfer.downloadedBytes(),
+                    "total", transfer.totalBytes(),
+                    "speed", transfer.speed(),
+                    "eta", transfer.eta()));
+        }
 
         ProgressSnapshot p = state.progress.get();
         if (p != null) {
@@ -381,6 +399,7 @@ public class InMemoryTrackingService implements TrackingService {
         final AtomicReference<MirrorStatus>     status   = new AtomicReference<>(MirrorStatus.QUEUED);
         final AtomicReference<PipelineStepType> step     = new AtomicReference<>();
         final AtomicReference<ProgressSnapshot> progress = new AtomicReference<>();
+        final AtomicReference<ProgressSnapshot> transfer = new AtomicReference<>();
         final LogCollector logCollector = new LogCollector();
 
         volatile String failReason;

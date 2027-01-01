@@ -66,7 +66,7 @@ export default function AdminConfirmDialog({
       }}
       {...dialogProps}
     >
-      <DialogTitle sx={{
+      <DialogTitle component="div" id={`${id}-admin-confirm-header`} sx={{
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'space-between',
@@ -75,10 +75,10 @@ export default function AdminConfirmDialog({
         pt: { xs: 2.25, sm: 3 },
         pb: 1,
       }}>
-        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, minWidth: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, flex: 1, minWidth: 0 }}>
           <Box sx={{
-            width: 5,
-            height: 5,
+            width: theme.spacing(5),
+            height: theme.spacing(5),
             flex: '0 0 auto',
             display: 'grid',
             placeItems: 'center',
@@ -105,7 +105,7 @@ export default function AdminConfirmDialog({
           aria-label="Close confirmation"
           onClick={onClose}
           disabled={loading}
-          sx={{ color: T.textFaint, width: 5.5, height: 5.5, mt: -0.75, mr: -0.75 }}
+          sx={{ color: T.textFaint, width: theme.spacing(5.5), height: theme.spacing(5.5), flexShrink: 0, mt: -0.75, mr: -0.75 }}
         >
           <CloseRounded fontSize="small" />
         </IconButton>
@@ -113,7 +113,7 @@ export default function AdminConfirmDialog({
 
       <DialogContent id={descriptionId} sx={{ px: { xs: 2.25, sm: 3 }, pt: 0.75, pb: 1.5 }}>
         {message && (
-          <Typography sx={{ color: T.textMuted, fontSize: '0.9rem', lineHeight: 1.65 }}>
+          <Typography sx={{ color: T.textMuted, fontSize: '0.9rem', lineHeight: 1.65, overflowWrap: 'anywhere' }}>
             {message}
           </Typography>
         )}
@@ -136,7 +136,7 @@ export default function AdminConfirmDialog({
           onClick={onClose}
           disabled={loading}
           sx={{
-            minHeight: 5.5,
+            minHeight: theme.spacing(5.5),
             flex: isMobile ? 1 : undefined,
             color: T.textMuted,
             borderColor: S.border,
@@ -152,7 +152,7 @@ export default function AdminConfirmDialog({
           disabled={loading || confirmDisabled}
           startIcon={loading ? <CircularProgress size={17} color="inherit" /> : null}
           sx={{
-            minHeight: 5.5,
+            minHeight: theme.spacing(5.5),
             minWidth: { sm: 132 },
             flex: isMobile ? 1 : undefined,
             fontWeight: 750,

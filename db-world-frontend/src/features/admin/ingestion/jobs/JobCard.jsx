@@ -30,12 +30,9 @@ import {
   formatEta as fmtEta,
   formatSpeed as fmtSpeed,
 } from '../utils/format';
-import { injectLogTheme } from '../utils/logTheme';
 import { BottomActions } from './BottomActions';
 import { FileBreakdown, SingleFileSteps } from './FileBreakdown';
 import { MetaChip, ProgressInfo, StageBar, TransferStats } from './JobCardParts';
-import { LogPanel } from './LogPanel';
-import LogViewerDrawer from './LogViewerDrawer';
 import JobInfoDialog from './JobInfoDialog';
 import { TrackReviewBanner } from './TrackReviewBanner';
 import { PHASE_CFG, SOURCE_ICONS, safeDisplayName, timeAgo } from './jobCardConfig';
@@ -51,11 +48,6 @@ function JobCardComponent({ job, queuePosition = 0 }) {
   const isSmDown = useMediaQuery(theme.breakpoints.down('sm'));
   const isVeryNarrow = useMediaQuery('(max-width:390px)');
 
-  const [logOpen, setLogOpen] = useState(false);
-  const [logViewerOpen, setLogViewerOpen] = useState(false);
-  const [logHtml, setLogHtml] = useState(null);
-  const [logLoading, setLogLoading] = useState(false);
-  const [logError, setLogError] = useState(false);
   const [trackDlgOpen, setTrackDlgOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
 
@@ -212,50 +204,6 @@ function JobCardComponent({ job, queuePosition = 0 }) {
     if (sourceType === 'TORRENT') return 'secondary.main';
     return 'text.secondary';
   }, [sourceType]);
-
-  const themedLogHtml = useMemo(() => {
-    if (!logHtml) return null;
-    return injectLogTheme(logHtml, { isDark, T });
-  }, [logHtml, isDark, T]);
-
-  const fetchLogs = useCallback(
-    async (force = false) => {
-      if (!force && logHtml) return;
-
-      setLogError(false);
-      setLogLoading(true);
-
-      try {
-        const { getJobReport } = await import('../services/ingestionApi');
-        const res = await getJobReport(jobId);
-
-        const rawHtml =
-          typeof res?.data === 'string'
-            ? res.data
-            : typeof res === 'string'
-              ? res
-              : '';
-
-        setLogHtml(rawHtml || null);
-      } catch {
-        setLogError(true);
-      } finally {
-        setLogLoading(false);
-      }
-    },
-    [jobId, logHtml]
-  );
-
-  const toggleLogs = useCallback(() => {
-    if (!logOpen) {
-      fetchLogs();
-    }
-    setLogOpen((prev) => !prev);
-  }, [logOpen, fetchLogs]);
-
-  const refreshLogs = useCallback(() => {
-    fetchLogs(true);
-  }, [fetchLogs]);
 
   const handleCopyUrl = useCallback(async () => {
   if (!uri) return;
@@ -435,6 +383,11 @@ function JobCardComponent({ job, queuePosition = 0 }) {
               />
             ) : null}
 
+            {!isDownload && !isPaused && Number(job.transfer?.downloaded) > 0 && (
+              <TransferStats downloaded={job.transfer.downloaded} total={job.transfer.total}
+                isSmDown={isSmDown} transferOnly />
+            )}
+
             {/* Track-review CTA — the job is parked waiting for an audio/subtitle selection */}
             {status === 'AWAITING_INPUT' ? (
               <TrackReviewBanner onOpen={() => setTrackDlgOpen(true)} />
@@ -489,8 +442,6 @@ function JobCardComponent({ job, queuePosition = 0 }) {
 
             {/* Bottom action row — same placement on mobile + desktop; spread across the row on desktop */}
             <BottomActions
-              logOpen={logOpen}
-              onToggleLogs={toggleLogs}
               onCopyUrl={handleCopyUrl}
               onOpenInfo={() => setInfoOpen(true)}
               hasUri={!!uri}
@@ -499,18 +450,6 @@ function JobCardComponent({ job, queuePosition = 0 }) {
               spread={!isSmDown}
             />
 
-            {/* Logs */}
-            <LogPanel
-              logOpen={logOpen}
-              logLoading={logLoading}
-              logError={logError}
-              logHtml={themedLogHtml}
-              onRefresh={refreshLogs}
-              onExpand={() => setLogViewerOpen(true)}
-              isDark={isDark}
-              T={T}
-              isSmDown={isSmDown}
-            />
           </Stack>
         </CardContent>
       </Card>
@@ -522,12 +461,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
           onClose={() => setTrackDlgOpen(false)}
         />
       ) : null}
-      <LogViewerDrawer
-        jobId={jobId}
-        open={logViewerOpen}
-        onClose={() => setLogViewerOpen(false)}
-      />
-      <JobInfoDialog job={job} open={infoOpen} onClose={() => setInfoOpen(false)} />
+      {infoOpen && <JobInfoDialog job={job} open onClose={() => setInfoOpen(false)} />}
     </motion.div>
   );
 }

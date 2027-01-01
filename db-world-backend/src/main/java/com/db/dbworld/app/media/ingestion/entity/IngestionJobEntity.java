@@ -163,6 +163,12 @@ public class IngestionJobEntity {
     @Column(name = "playlist_items_json", columnDefinition = "JSON")
     private String playlistItemsJson;
 
+    @Column(name = "url_protected")
+    private Boolean urlProtected;
+
+    @Column(name = "tracking_snapshot_json", columnDefinition = "JSON")
+    private String trackingSnapshotJson;
+
     @Column(name = "started_at", updatable = false)
     private Instant startedAt;
 

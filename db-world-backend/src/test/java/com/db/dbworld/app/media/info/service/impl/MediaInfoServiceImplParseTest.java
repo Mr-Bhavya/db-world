@@ -2,6 +2,10 @@ package com.db.dbworld.app.media.info.service.impl;
 
 import com.db.dbworld.app.cinema.catalog.repository.RecordRepository;
 import com.db.dbworld.app.media.info.dto.TrackDto;
+import com.db.dbworld.app.media.info.dto.MediaTechnicalInfo;
+import com.db.dbworld.app.media.info.dto.MediaFileDto;
+import com.db.dbworld.app.media.info.entity.MediaFileEntity;
+import com.db.dbworld.app.media.info.entity.track.AudioTrackEntity;
 import com.db.dbworld.app.media.info.repository.MediaFileRepository;
 import com.db.dbworld.app.media.storyboard.StoryboardService;
 import com.db.dbworld.app.media.link.SymlinkService;
@@ -17,9 +21,17 @@ import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 /**
  * Fixture-driven coverage for the MediaInfo JSON → TrackDto mapping.
@@ -32,6 +44,69 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @ExtendWith(MockitoExtension.class)
 class MediaInfoServiceImplParseTest {
+
+    @Test
+    void onlyAdminDetailIncludesTheOriginalProbeSnapshot() {
+        var source = new MediaTechnicalInfo("original.mkv", "WEB-DL", List.of(), List.of("WEB-DL"),
+                List.of(), List.of(), null, false,
+                new MediaTechnicalInfo.SourceFile(100L, null, List.of(
+                        new MediaTechnicalInfo.SourceTrack("Audio", Map.of("Title", "Original")))));
+        var entity = new MediaFileEntity();
+        entity.setId("media");
+        entity.setTracks(new java.util.ArrayList<>());
+        entity.setTechnicalInfoJson(new ObjectMapper().writeValueAsString(source));
+        when(mediaFileRepository.findById("media")).thenReturn(Optional.of(entity));
+        assertThat(service.getById("media").orElseThrow().getTechnicalInfo().sourceFile()).isNull();
+        assertThat(service.getAdminById("media").orElseThrow().getTechnicalInfo().sourceFile()).isEqualTo(source.sourceFile());
+    }
+
+    @Test
+    void rescanRefreshesSourceDetectionFromOriginalNameWithoutInventingAnOriginalProbe() {
+        var original = new MediaTechnicalInfo("Example.1080p.DCPRip.mkv", null, List.of(),
+                List.of(), List.of(), List.of(), null, false);
+        var entity = new MediaFileEntity();
+        entity.setId("media");
+        entity.setFilePath("processed.mkv");
+        entity.setIngestionJobId("job");
+        entity.setTechnicalInfoJson(new ObjectMapper().writeValueAsString(original));
+        when(mediaFileRepository.findById("media")).thenReturn(Optional.of(entity));
+        var rescanner = spy(service);
+        doReturn(MediaFileDto.builder().build()).when(rescanner).collectAndPersist(
+                any(java.nio.file.Path.class), eq(null), eq("job"), any(MediaTechnicalInfo.class));
+        rescanner.rescan("media");
+        var capture = org.mockito.ArgumentCaptor.forClass(MediaTechnicalInfo.class);
+        verify(rescanner).collectAndPersist(any(java.nio.file.Path.class), eq(null), eq("job"), capture.capture());
+        assertThat(capture.getValue().videoSource()).isEqualTo("DCPRip");
+        assertThat(capture.getValue().originalFileName()).isEqualTo(original.originalFileName());
+        assertThat(capture.getValue().sourceFile()).isNull();
+    }
+
+    @Test
+    void rescanMatchesProviderAgainstOutputTrackLanguageInStreamOrder() {
+        var original = new MediaTechnicalInfo("Motor 1080p iT WEB-DL [Hindi JHS DDP + English AAC].mkv",
+                "WEB-DL", List.of(), List.of(), List.of(), List.of(), null, false);
+        var entity = new MediaFileEntity();
+        entity.setFilePath("processed.mkv");
+        entity.setIngestionJobId("job");
+        entity.setTechnicalInfoJson(new ObjectMapper().writeValueAsString(original));
+        var hindi = new AudioTrackEntity();
+        hindi.setLanguage("Hindi");
+        hindi.setStreamOrder(3);
+        var english = new AudioTrackEntity();
+        english.setLanguage("English");
+        english.setStreamOrder(1);
+        entity.setTracks(List.of(hindi, english));
+        when(mediaFileRepository.findById("media")).thenReturn(Optional.of(entity));
+        var rescanner = spy(service);
+        doReturn(MediaFileDto.builder().build()).when(rescanner).collectAndPersist(
+                any(java.nio.file.Path.class), eq(null), eq("job"), any(MediaTechnicalInfo.class));
+        rescanner.rescan("media");
+        var capture = org.mockito.ArgumentCaptor.forClass(MediaTechnicalInfo.class);
+        verify(rescanner).collectAndPersist(any(java.nio.file.Path.class), eq(null), eq("job"), capture.capture());
+        assertThat(capture.getValue().videoPlatforms()).containsExactly("IT");
+        assertThat(capture.getValue().audioSources()).containsExactly(
+                new MediaTechnicalInfo.AudioSource(2, null, List.of("JHS")));
+    }
 
     @Mock ProcessExecutor     processExecutor;
     @Mock MediaFileRepository mediaFileRepository;

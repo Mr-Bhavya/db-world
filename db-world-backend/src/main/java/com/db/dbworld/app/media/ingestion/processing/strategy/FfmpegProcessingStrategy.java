@@ -9,6 +9,7 @@ import com.db.dbworld.app.media.info.dto.MediaFileDto;
 import com.db.dbworld.app.media.info.dto.MediaTechnicalInfo;
 import com.db.dbworld.app.media.info.dto.TrackDto;
 import com.db.dbworld.app.media.info.service.MediaInfoService;
+import com.db.dbworld.app.media.info.util.ResolutionUtil;
 import com.db.dbworld.app.media.ingestion.model.IngestionContext;
 import com.db.dbworld.app.media.ingestion.model.ProcessingResult;
 import com.db.dbworld.app.media.ingestion.processing.fs.FileStorageService;
@@ -29,6 +30,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.FileAlreadyExistsException;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -243,13 +246,26 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
         ProcessingResult result = new ProcessingResult();
         MediaTechnicalInfo technicalInfo = MediaTagResolver.buildTechnicalInfo(
                 sourceFile.getFileName().toString());
+        MediaFileDto sourceInfo = mediaInfoService.collectMediaInfo(sourceFile);
+        technicalInfo = MediaTagResolver.withLanguageAudioProviders(technicalInfo, sourceInfo.getTracks().stream()
+                .filter(track -> "Audio".equals(track.getType())).map(TrackDto::getLanguage).toList());
+        technicalInfo = new MediaTechnicalInfo(technicalInfo.originalFileName(), technicalInfo.videoSource(),
+                technicalInfo.audioSources(), technicalInfo.detectedSources(), technicalInfo.platforms(),
+                technicalInfo.presentationTags(), technicalInfo.releaseGroup(), technicalInfo.ambiguous(),
+                new MediaTechnicalInfo.SourceFile(sourceInfo.getFileSize(), Files.probeContentType(sourceFile),
+                        sourceInfo.getTracks().stream().map(track ->
+                                new MediaTechnicalInfo.SourceTrack(track.getType(), track.getRawMediaInfo())).toList()),
+                technicalInfo.videoPlatforms());
 
         // ── 1. Stage file in temp working directory ────────────────────
         Path workingFile = stageForProcessing(ctx, sourceFile);
+        TrackFilter effectiveFilter = smartTrackFilterService.resolve(
+                workingFile, ctx.getRequest().getTrackFilter());
+        technicalInfo = remapAudioSources(technicalInfo, effectiveFilter);
 
         // ── 2. TMDB enrichment: cover art + series naming + metadata ───
         trackingService.startFileSubStep(ctx.getJobId(), fileIndex, FileSubStep.FFMPEG);
-        Path stagedFile = enrichWithTmdb(ctx, workingFile);
+        Path stagedFile = enrichWithTmdb(ctx, workingFile, effectiveFilter);
 
         // ── 3. Collect metadata, rename in temp, then move to final ────
         // Clean up orphan records left by any previous failed run for this record
@@ -351,7 +367,7 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
 
     // ──────────────────────────────────────────────────────────────────────────
 
-    private Path enrichWithTmdb(IngestionContext ctx, Path movedFile) {
+    private Path enrichWithTmdb(IngestionContext ctx, Path movedFile, TrackFilter effectiveFilter) throws IOException {
         try {
             EpisodeRef episodeRef = resolveEpisodeRef(ctx, movedFile);
 
@@ -359,11 +375,6 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
                 ctx.getRequest().setSeason(episodeRef.season());
                 ctx.getRequest().setEpisode(episodeRef.episode());
             }
-
-            // ── Resolve effective track filter ────────────────────────────────
-            TrackFilter effectiveFilter = smartTrackFilterService.resolve(
-                    movedFile, ctx.getRequest().getTrackFilter());
-            // ─────────────────────────────────────────────────────────────────
 
             Path enriched = enrichmentService.enrich(
                     movedFile,
@@ -380,8 +391,8 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
             }
             return enriched;
         } catch (Exception e) {
-            ctx.logError("FFMPEG", "Enrichment failed (non-fatal): " + e.getMessage());
-            return movedFile;
+            ctx.logError("FFMPEG", "Enrichment failed: " + e.getMessage());
+            throw new IOException("Media enrichment failed", e);
         }
     }
 
@@ -452,13 +463,12 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
 
     private Path renameCanonicalFile(IngestionContext ctx, Path file, MediaFileDto mediaInfo) throws IOException {
         String desiredName = buildCanonicalFileName(ctx, file, mediaInfo);
-        rejectDuplicateFileName(ctx, mediaInfo, desiredName);
         if (desiredName == null || desiredName.isBlank() || desiredName.equals(file.getFileName().toString())) {
             return file;
         }
         Path renamed = file.getParent().resolve(desiredName);
         try {
-            Files.move(file, renamed, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(file, renamed);
         } catch (IOException e) {
             throw new IOException("Failed to rename " + file.getFileName() + " → " + renamed.getFileName() + ": " + e.getMessage(), e);
         }
@@ -466,8 +476,10 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
         return renamed;
     }
 
-    private String buildCanonicalFileName(IngestionContext ctx, Path file, MediaFileDto mediaInfo) {
-        EpisodeRef episodeRef = resolveEpisodeRef(ctx, file);
+    String buildCanonicalFileName(IngestionContext ctx, Path file, MediaFileDto mediaInfo) {
+        String originalName = mediaInfo.getTechnicalInfo() != null ? mediaInfo.getTechnicalInfo().originalFileName() : null;
+        Path namingFile = originalName != null ? file.resolveSibling(originalName) : file;
+        EpisodeRef episodeRef = resolveEpisodeRef(ctx, namingFile);
         Optional<TmdbMediaEnrichmentService.MediaNamingInfo> namingInfo =
                 enrichmentService.resolveNamingInfo(ctx.getRecordId(),
                         episodeRef != null ? episodeRef.season() : null,
@@ -477,34 +489,49 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
         String ext = extension(file.getFileName().toString());
         TrackDto video = mediaInfo.getPrimaryVideoTrack();
 
-        String resolution = MediaTagResolver.resolveResolution(video != null ? video.getWidth() : null, video != null ? video.getHeight() : null);
+        String resolution = video == null ? null : video.getResolutionLabel();
+        if (resolution == null && video != null) {
+            resolution = ResolutionUtil.compute(video.getWidth(), video.getHeight(), video.getDisplayAspectRatio()).label();
+        }
         String bitDepth = normalizeBitDepth(video);
 
         StringBuilder name = new StringBuilder();
         if (episodeRef != null) {
             String seriesTitle = namingInfo.map(TmdbMediaEnrichmentService.MediaNamingInfo::seriesTitle)
                     .filter(t -> !t.isBlank())
-                    .orElseGet(() -> inferSeriesTitle(file, namingInfo));
+                    .orElseGet(() -> inferSeriesTitle(namingFile, namingInfo));
             name.append(sanitizeToken(seriesTitle))
-                    .append(".S").append(String.format("%02d", episodeRef.season()))
+                    .append(" - S").append(String.format("%02d", episodeRef.season()))
                     .append("E").append(String.format("%02d", episodeRef.episode()));
             namingInfo.map(TmdbMediaEnrichmentService.MediaNamingInfo::episodeName)
-                    .filter(t -> !t.isBlank()).ifPresent(episodeName -> name.append(".").append(sanitizeToken(episodeName)));
+                    .filter(t -> !t.isBlank()).ifPresent(episodeName -> name.append(" - ").append(sanitizeToken(episodeName)));
         } else {
             String title = namingInfo.map(TmdbMediaEnrichmentService.MediaNamingInfo::title)
                     .filter(t -> !t.isBlank())
-                    .orElseGet(() -> inferCompactTitle(file.getFileName().toString()));
+                    .orElseGet(() -> inferCompactTitle(namingFile.getFileName().toString()));
+            String releaseYear = namingInfo.map(TmdbMediaEnrichmentService.MediaNamingInfo::releaseYear)
+                    .filter(y -> !y.isBlank()).orElse(null);
+            if (namingInfo.isEmpty()) {
+                String sourceName = namingFile.getFileName().toString();
+                Matcher year = RELEASE_YEAR_PATTERN.matcher(sourceName);
+                if (year.find()) {
+                    releaseYear = sourceName.substring(year.start(1), year.start(1) + 4);
+                    if (title.endsWith(releaseYear)) title = title.substring(0, title.length() - 4).replaceAll("[. _]+$", "");
+                }
+            }
             name.append(sanitizeToken(title));
-            namingInfo.map(TmdbMediaEnrichmentService.MediaNamingInfo::releaseYear)
-                    .filter(y -> !y.isBlank())
-                    .ifPresent(y -> name.append(".").append(y));
+            if (releaseYear != null) name.append(" (").append(releaseYear).append(")");
         }
 
         appendSegment(name, resolution);
+        appendSegment(name, video != null ? MediaTagResolver.resolveVideoCodec(video.getFormat()) : null);
         if (bitDepth != null && !"8Bit".equals(bitDepth)) {
             appendSegment(name, bitDepth);
         }
-        return name.append(".").append(ext.toLowerCase()).toString();
+        if (mediaInfo.getTechnicalInfo() != null) {
+            appendSegment(name, mediaInfo.getTechnicalInfo().videoSource());
+        }
+        return name.append(".").append(ext.toLowerCase(Locale.ROOT)).toString();
     }
 
     static String inferCompactTitle(String filename) {
@@ -561,16 +588,11 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
             return file; // already in final dir
         }
 
-        Path finalPath = resolveNonConflicting(finalDir, file.getFileName().toString());
+        Path finalPath = promoteVersioned(file, finalDir);
         if (!finalPath.getFileName().equals(file.getFileName())) {
             ctx.log("FFMPEG", "Duplicate detected — renaming to: " + finalPath.getFileName());
         }
         ctx.log("FFMPEG", "Promoting to final: " + file.getFileName() + " → " + finalDir);
-        try {
-            Files.move(file, finalPath);
-        } catch (IOException e) {
-            throw new IOException("Failed to move " + file.getFileName() + " to final location: " + e.getMessage(), e);
-        }
         return finalPath;
     }
 
@@ -579,51 +601,60 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
      * not currently exist on disk.
      *
      * If {@code fileName} is free → returns it as-is.
-     * Otherwise appends ".1", ".2", … until a free slot is found (up to 99).
-     * Falls back to a timestamp suffix to guarantee uniqueness.
+     * Otherwise appends " - v2", " - v3", etc. Never replaces an earlier import.
      */
-    private Path resolveNonConflicting(Path targetDir, String fileName) {
-        Path candidate = targetDir.resolve(fileName);
-        if (!Files.exists(candidate)) return candidate;
-
-        String base = stripExt(fileName);
-        String ext  = extension(fileName);
-        for (int suffix = 1; suffix < 100; suffix++) {
-            candidate = targetDir.resolve(base + "." + suffix + "." + ext);
-            if (!Files.exists(candidate)) return candidate;
+    static synchronized Path promoteVersioned(Path file, Path targetDir) throws IOException {
+        String fileName = file.getFileName().toString();
+        int dot = fileName.lastIndexOf('.');
+        String base = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+        for (int version = 1; version <= 10000; version++) {
+            Path candidate = targetDir.resolve(base + (version == 1 ? "" : " - v" + version) + ext);
+            if (Files.exists(candidate)) continue;
+            try {
+                return Files.move(file, candidate);
+            } catch (FileAlreadyExistsException e) {
+                // Another importer claimed this version. Try the next, without overwriting.
+            }
         }
-        // Fallback: timestamp suffix to guarantee uniqueness
-        return targetDir.resolve(base + "." + System.currentTimeMillis() + "." + ext);
+        throw new IOException("No available media version for " + fileName);
     }
 
     private void appendSegment(StringBuilder builder, String value) {
         if (value != null && !value.isBlank()) {
-            builder.append(".").append(value);
+            builder.append(" - ").append(value);
         }
     }
 
-    private void rejectDuplicateFileName(IngestionContext ctx, MediaFileDto current, String desiredName)
-            throws IOException {
-        if (Boolean.TRUE.equals(ctx.getRequest().getAllowDuplicate())
-                || ctx.getRecordId() == null || desiredName == null || desiredName.isBlank()) return;
-        boolean duplicate = mediaInfoService.getByRecordId(ctx.getRecordId()).stream()
-                .filter(existing -> current.getId() == null || !current.getId().equals(existing.getId()))
-                .anyMatch(existing -> desiredName.equalsIgnoreCase(existing.getFileName()));
-        if (duplicate) {
-            throw new IOException("Duplicate media file for this record: " + desiredName);
+    static MediaTechnicalInfo remapAudioSources(MediaTechnicalInfo info, TrackFilter filter) {
+        if (filter == null || filter.getKeepAudioLanguages() == null || filter.getKeepAudioLanguages().isEmpty()
+                || filter.getAllAudioTracks() == null) return info;
+        List<MediaTechnicalInfo.AudioSource> mapped = new ArrayList<>();
+        int outputTrack = 0;
+        for (String language : filter.getKeepAudioLanguages()) {
+            for (int inputTrack = 0; inputTrack < filter.getAllAudioTracks().size(); inputTrack++) {
+                if (!language.equals(filter.getAllAudioTracks().get(inputTrack).lang())) continue;
+                outputTrack++;
+                int sourceTrack = inputTrack + 1;
+                int targetTrack = outputTrack;
+                info.audioSources().stream().filter(s -> s.track() == sourceTrack).findFirst()
+                        .ifPresent(s -> mapped.add(new MediaTechnicalInfo.AudioSource(targetTrack, s.source(), s.platforms())));
+            }
         }
+        return new MediaTechnicalInfo(info.originalFileName(), info.videoSource(), mapped, info.detectedSources(),
+                info.platforms(), info.presentationTags(), info.releaseGroup(), info.ambiguous(), info.sourceFile(),
+                info.videoPlatforms());
     }
 
     private String sanitizeToken(String value) {
         if (value == null || value.isBlank()) return null;
         return PathSanitizer.sanitizePathComponent(value)
-                .replace(' ', '.')
-                .replaceAll("\\.+", ".");
+                .replaceAll("[.\\s]+", " ").trim();
     }
 
     private String normalizeBitDepth(TrackDto video) {
         if (video == null || video.getBitDepth() == null) return null;
-        return MediaTagResolver.BIT_DEPTH_MAP.getOrDefault(video.getBitDepth(), video.getBitDepth() + "Bit");
+        return video.getBitDepth() == 8 ? "8Bit" : video.getBitDepth() + "-bit";
     }
 
     private String inferSeriesTitle(Path file, Optional<TmdbMediaEnrichmentService.MediaNamingInfo> namingInfo) {

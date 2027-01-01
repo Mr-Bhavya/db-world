@@ -14,7 +14,8 @@ import java.util.Optional;
  *  4. Track filter (optional) — audio language selection, subtitle removal, and
  *                   first-video-only are all applied in the same FFmpeg invocation.
  *
- * If {@code recordId} is {@code null} enrichment is skipped and the input path is returned.
+ * Without catalog metadata, source metadata is still scrubbed and track directives applied.
+ * Processing errors propagate rather than returning the unprocessed source as a success.
  */
 public interface TmdbMediaEnrichmentService {
 

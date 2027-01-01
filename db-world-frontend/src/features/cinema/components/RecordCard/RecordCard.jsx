@@ -11,7 +11,7 @@ import HoverPopup from './parts/HoverPopup';
 import PrimeDesktopCard from './parts/PrimeDesktopCard';
 import {
   CardTitleOverlay, PosterCaption, ExpandedInfoBar,
-  WideHoverOverlay, CompactHoverOverlay, WatchedBadge,
+  WideHoverOverlay, WatchedBadge,
 } from './parts/CardOverlays';
 
 // Re-exported for the rail rows that import it from here.
@@ -76,14 +76,8 @@ const RecordCard = ({
   const imgSrcSet = imgError ? undefined
     : tmdbSrcSet(imgPath, { min: 154, max: landscapeSlot ? 1280 : 780 });
 
-  // Still shown behind the hover popup's trailer. A LANDSCAPE card already shows a
-  // backdrop, so the popup must reuse that exact same image — otherwise the artwork
-  // visibly swaps on hover (e.g. text backdrop → clean backdrop). A PORTRAIT card
-  // (poster/top10/jumbo) keeps the landscape backdrop still, which is the intended
-  // look. Either way the trailer then fades in on top.
-  const popupStillSrc = isLandscape
-    ? imgSrc
-    : tmdbImg(record.backdropPath ?? record.posterPath, 'w780');
+  // Keep the popup still matched to the artwork already displayed in the card.
+  const popupStillSrc = imgError ? null : tmdbImg(imgPath, 'w780');
 
   // ── Desktop prime: distinct fixed-slot / expand-on-hover layout ────────────
   if (isPrime && !isMobile) {
@@ -172,9 +166,8 @@ const RecordCard = ({
       ? { duration: 0.2, ease: 'easeOut' }
       : { duration: 0.15, ease: 'easeOut' };
 
-  // Whether to show the static landscape title overlay (hidden while hovered or
-  // when the image already has the title burned in).
-  const showTitleOverlay = isLandscape && !isPrime && !hovered
+  // Keep the idle overlay in place behind the opening popup.
+  const showTitleOverlay = isLandscape && !isPrime && (!hovered || !useInlineWideHover)
     && !(useTextBackdrop && !!record.backdropPathText);
 
   return (
@@ -299,7 +292,7 @@ const RecordCard = ({
         {showTitleOverlay && <CardTitleOverlay record={record} titleStyle={cfg.titleStyle ?? 'fade'} />}
 
         {/* Poster title caption — type="poster" only */}
-        {cfg.showPosterTitle && !isLandscape && !isPrime && !hovered && (
+        {cfg.showPosterTitle && !isLandscape && !isPrime && (
           <PosterCaption record={record} />
         )}
 
@@ -310,9 +303,6 @@ const RecordCard = ({
             goPlay={goPlay} onWatchlist={onWatchlist} onLike={onLike} onLove={onLove} goDetail={goDetail}
           />
         )}
-
-        {/* Default compact hover overlay (poster/standard/jumbo) */}
-        {hovered && !isPrime && !useInlineWideHover && <CompactHoverOverlay record={record} />}
 
         {/* Watched badge */}
         {interaction.watched && <WatchedBadge />}
@@ -333,6 +323,7 @@ const RecordCard = ({
             anchorRef={cardRef}
             edgeArrowRef={edgeArrowRef}
             stillSrc={popupStillSrc}
+            stillPortrait={!isLandscape}
             onClose={onMouseLeave}
             onDismiss={closeNow}
             onHoverEnter={onMouseEnter}

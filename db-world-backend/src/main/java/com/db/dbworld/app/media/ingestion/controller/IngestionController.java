@@ -493,19 +493,34 @@ public class IngestionController {
         Optional<IngestionRequest> request = jobStore.getRequest(jobId);
         if (request.isPresent()) {
             details.put("params", toParamsDto(request.get()));
-        } else {
-            jobRepository.findById(jobId).ifPresent(entity -> {
+        }
+        jobRepository.findById(jobId).ifPresent(entity -> {
+            if (request.isEmpty()) {
                 details.put("params", toParamsDto(
                         reconstructRequest(entity), entityPlaylistCount(entity)));
-                Map<String, Object> persisted = new LinkedHashMap<>();
-                persisted.put("startedAt", entity.getStartedAt());
-                persisted.put("updatedAt", entity.getUpdatedAt());
-                persisted.put("completedAt", entity.getCompletedAt());
-                persisted.put("downloadedBytes", Objects.requireNonNullElse(entity.getDownloadedBytes(), 0L));
-                persisted.put("totalBytes", Objects.requireNonNullElse(entity.getTotalBytes(), 0L));
-                details.put("persisted", persisted);
-            });
-        }
+            }
+            if (live == null && entity.getTrackingSnapshotJson() != null) {
+                details.put("live", objectMapper.readValue(entity.getTrackingSnapshotJson(),
+                        new TypeReference<Map<String, Object>>() {}));
+            }
+            Map<String, Object> persisted = new LinkedHashMap<>();
+            persisted.put("jobId", entity.getJobId());
+            persisted.put("status", entity.getStatus());
+            persisted.put("step", entity.getStep());
+            persisted.put("sourceType", entity.getSourceType());
+            persisted.put("fileName", entity.getFileName());
+            persisted.put("uri", entity.getUri());
+            persisted.put("recordId", entity.getRecordId());
+            persisted.put("failReason", entity.getFailReason());
+            persisted.put("urlProtected", entity.getUrlProtected());
+            persisted.put("startedAt", entity.getStartedAt());
+            persisted.put("updatedAt", entity.getUpdatedAt());
+            persisted.put("completedAt", entity.getCompletedAt());
+            persisted.put("downloadedBytes", entity.getDownloadedBytes());
+            persisted.put("totalBytes", entity.getTotalBytes());
+            details.put("persisted", persisted);
+            if (entity.getGid() != null) details.put("gid", entity.getGid());
+        });
         jobStore.getGid(jobId).ifPresent(gid -> details.put("gid", gid));
 
         var queue = queueStatusService.snapshot();
@@ -894,6 +909,7 @@ public class IngestionController {
         r.setReviewTracks(entity.getReviewTracks());
         r.setExpectedSize(entity.getExpectedSize());
         r.setLocalFilePath(entity.getLocalFilePath());
+        r.setUrlProtected(entity.getUrlProtected());
         if (entity.getPlaylistItemsJson() != null && !entity.getPlaylistItemsJson().isBlank()) {
             try {
                 r.setPlaylistItems(objectMapper.readValue(

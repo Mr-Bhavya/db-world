@@ -242,6 +242,7 @@ class NativePlayerPlugin : Plugin() {
                 detail = o.optString("detail"),
                 videoSpecs = parseSpecs(o.optJSONArray("videoSpecs")),
                 fileSpecs = parseSpecs(o.optJSONArray("fileSpecs")),
+                sourceSpecs = parseSpecs(o.optJSONArray("sourceSpecs")),
                 badges = parseBadges(o.optJSONArray("badges")),
                 audioInfo = parseSpecs(o.optJSONArray("audioInfo")),
             ))
@@ -260,19 +261,29 @@ class NativePlayerPlugin : Plugin() {
         val audioInfoArr = call.getArray("audioInfo")
         val videoSpecsArr = call.getArray("videoSpecs")
         val fileSpecsArr = call.getArray("fileSpecs")
+        val sourceSpecsArr = call.getArray("sourceSpecs")
         val badgesArr = call.getArray("badges")
         activity.runOnUiThread {
+            val variants = parseVariants(vars)
+            val activeVariant = if (uiState.currentFileId == cur && uiState.currentVariantId != curVariant) {
+                variants.find { it.mediaFileId == uiState.currentVariantId }
+            } else null
             uiState.episodes = parseEpisodes(eps)
-            uiState.variants = parseVariants(vars)
+            uiState.variants = variants
             uiState.currentFileId = cur
-            uiState.currentVariantId = curVariant
+            uiState.currentVariantId = activeVariant?.mediaFileId ?: curVariant
             uiState.title = playlistTitle
             uiState.overview = playlistOverview
             uiState.storyboard = parseStoryboard(sb)
-            uiState.audioInfo = parseSpecs(audioInfoArr)
-            uiState.videoSpecs = parseSpecs(videoSpecsArr)
-            uiState.fileSpecs = parseSpecs(fileSpecsArr)
-            uiState.badges = parseBadges(badgesArr)
+            if (activeVariant != null) {
+                uiState.applyVariantInfo(activeVariant)
+            } else {
+                uiState.audioInfo = parseSpecs(audioInfoArr)
+                uiState.videoSpecs = parseSpecs(videoSpecsArr)
+                uiState.fileSpecs = parseSpecs(fileSpecsArr)
+                uiState.sourceSpecs = parseSpecs(sourceSpecsArr)
+                uiState.badges = parseBadges(badgesArr)
+            }
         }
         call.resolve()
     }
@@ -324,10 +335,16 @@ class NativePlayerPlugin : Plugin() {
         // The file on screen is changing, so what describes it has to change with it.
         // Otherwise the Info sheet and the pause card keep quoting the quality you just
         // switched away from.
-        if (v.videoSpecs.isNotEmpty()) uiState.videoSpecs = v.videoSpecs
-        if (v.fileSpecs.isNotEmpty()) uiState.fileSpecs = v.fileSpecs
-        if (v.badges.isNotEmpty()) uiState.badges = v.badges
-        if (v.audioInfo.isNotEmpty()) uiState.audioInfo = v.audioInfo
+        uiState.applyVariantInfo(v)
+        uiState.videoWidth = 0
+        uiState.videoHeight = 0
+        uiState.videoCodec = ""
+        uiState.dynamicRange = ""
+        uiState.frameRate = 0f
+        uiState.audioTracks = emptyList()
+        uiState.subtitleTracks = emptyList()
+        uiState.selectedAudioId = -1
+        uiState.selectedSubtitleId = -1
         doReload(v.url, pos)
     }
 

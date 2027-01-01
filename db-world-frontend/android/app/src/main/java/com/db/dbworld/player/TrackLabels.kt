@@ -165,6 +165,7 @@ data class PlayerVariant(
     // honest by already holding every variant's answer.
     val videoSpecs: List<PlayerSpec> = emptyList(),
     val fileSpecs: List<PlayerSpec> = emptyList(),
+    val sourceSpecs: List<PlayerSpec> = emptyList(),
     val badges: List<PlayerBadge> = emptyList(),
     val audioInfo: List<PlayerSpec> = emptyList(),
 )

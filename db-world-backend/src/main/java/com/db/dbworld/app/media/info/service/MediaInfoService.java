@@ -51,6 +51,9 @@ public interface MediaInfoService {
     /** Get a single media file entry. */
     Optional<MediaFileDto> getById(String id);
 
+    /** Admin-only detail including the pre-processing probe snapshot. */
+    Optional<MediaFileDto> getAdminById(String id);
+
     /** Get by absolute file path. */
     Optional<MediaFileDto> getByFilePath(String filePath);
 

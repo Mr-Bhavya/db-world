@@ -36,16 +36,13 @@ import { FixedSizeList } from 'react-window';
 import { createPlayerAdapter } from './playerAdapter';
 import { usePlayerReporting } from './usePlayerReporting';
 import { isNativePlayerEnabled } from './nativePlayerFlag';
-import { videoSpecs, fileSpecs, sourceOverview, techBadges, qualityLabel, variantDetail, mbps } from './mediaSpecs';
+import { videoSpecs, fileSpecs, sourceSpecs, audioSourceLabel, audioMetadataIndices, techBadges, qualityLabel, variantDetail, mbps } from './mediaSpecs';
 import { tmdbImg } from '../../api/cinemaApi';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];   // Netflix-style set
 const SPEED_NORMAL_IDX = SPEEDS.indexOf(1);
 const HIDE_MS = 3500;
 const TEAL = '#0d9488';   // app theme accent
-const PLAYER_TEXT = 'var(--mui-palette-text-primary)';
-const PLAYER_MUTED = 'var(--mui-palette-text-secondary)';
-const PLAYER_WARNING = 'var(--mui-palette-warning-main)';
 // Shared popover look — the episode list and the Next-episode preview use the same panel
 // style so they read as one design language.
 const PANEL_LOOK = {
@@ -135,6 +132,7 @@ function enrichAudioTracks(nativeTracks, meta) {
   if (!Array.isArray(nativeTracks) || !nativeTracks.length) return nativeTracks || [];
   if (!Array.isArray(meta) || !meta.length) return nativeTracks;
   const sameLen = nativeTracks.length === meta.length;
+  const sourceIndices = audioMetadataIndices(nativeTracks, meta);
   const used = new Set();
   const byLang = (lang) => {
     const i = meta.findIndex((m, idx) => !used.has(idx)
@@ -144,9 +142,10 @@ function enrichAudioTracks(nativeTracks, meta) {
   };
   return nativeTracks.map((t, i) => {
     const m = sameLen ? meta[i] : byLang(t.language);
-    if (!m) return t;
+    if (!m) return { ...t, sourceTrackIndex: sourceIndices[i] };
     return {
       ...t,
+      sourceTrackIndex: sourceIndices[i],
       language:         t.language || m.language,
       channels:         t.channels ?? m.channels,
       channelLayout:    t.channelLayout || m.channelLayout,
@@ -196,6 +195,7 @@ function enrichTextTracks(nativeTracks, meta) {
 /** The audio menu's rows, built from a file's own MediaInfo (the web seed). */
 export const webAudioTracks = (meta) => (meta || []).map((a, i) => ({
   id: i, language: a.language, title: a.title,
+  sourceTrackIndex: i,
   channels: a.channels, channelLayout: a.channelLayout,
   format: a.format, formatCommercial: a.formatCommercial, codecId: a.codecId,
   bitRate: a.bitRate, sampleRate: a.sampleRate, samplingRate: a.samplingRate,
@@ -219,8 +219,9 @@ const subFormat = (t) => {
   if (raw.includes('TELETEXT'))                       return 'Teletext';
   return '';
 };
-const isForced = (t) => t.forced === true || t.forced === 1
-  || String(t.forced).toLowerCase() === 'yes' || String(t.forced).toLowerCase() === 'true';
+const flagEnabled = (value) => value === true || value === 1
+  || String(value).toLowerCase() === 'yes' || String(value).toLowerCase() === 'true';
+const isForced = (t) => flagEnabled(t.forced);
 const subtitleLabel = (t) => {
   const name = t.language || t.title || `Subtitle ${(Number(t.id) || 0) + 1}`;
   return [name, subFormat(t), isForced(t) ? 'Forced' : ''].filter(Boolean).join(' · ');
@@ -443,10 +444,11 @@ export default function DbWorldVideoPlayer({
    * anything reading a single `info` went on describing the file opened with, which is
    * how the pause card kept showing the old quality's badges after you had changed it.
    */
-  const activeInfo = useMemo(
-    () => variants.find(v => v.mediaFileId === curQualityId)?.info ?? info,
-    [variants, curQualityId, info],
-  );
+  const activeInfo = useMemo(() => {
+    const activeVariant = variants.find(v => v.mediaFileId === curQualityId);
+    if (!activeVariant || curQualityId === (mediaFileId ?? fileId)) return activeVariant?.info ?? info;
+    return activeVariant.info ?? null;
+  }, [variants, curQualityId, info, mediaFileId, fileId]);
 
   // Same badges the record page shows, for the file actually playing.
   const specBadges = useMemo(() => techBadges(activeInfo), [activeInfo]);
@@ -457,7 +459,7 @@ export default function DbWorldVideoPlayer({
   // opened with, which is how the audio rows kept quoting the old master's bitrate.
   const trackMetaRef = useRef({ audio: [], subtitle: [] });
   trackMetaRef.current = {
-    audio: activeInfo?.audio?.length ? activeInfo.audio : audio,
+    audio: activeInfo?.audio ?? (curQualityId === (mediaFileId ?? fileId) ? audio : []),
     subtitle: activeInfo?.subtitle ?? [],
   };
   const curQualityLabel = variants.find(v => v.mediaFileId === curQualityId)?.label || '';
@@ -989,8 +991,12 @@ export default function DbWorldVideoPlayer({
     if (first) return;                        // the [src] effect already seeded this one
 
     const meta = trackMetaRef.current.audio;
-    if (!meta.length) return;
     setAudioTracks(webAudioTracks(meta));
+    setTextTracks(webTextTracks(trackMetaRef.current.subtitle));
+    if (!meta.length) {
+      setCurAudio(-1);
+      return;
+    }
     let idx = meta.findIndex(a => a.language === lsGet(PREF_AUDIO, DEFAULT_AUDIO));
     if (idx < 0) idx = 0;
     setCurAudio(idx);
@@ -2310,7 +2316,7 @@ function InfoKV({ k, v }) {
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'baseline',
       padding: `${Math.round(3 * scale)}px ${Math.round(14 * scale)}px`, fontSize: Math.round(13 * scale) }}>
       <span style={{ color: '#9aa0a6', flexShrink: 0 }}>{k}</span>
-      <span style={{ color: '#e6e8ea', textAlign: 'right', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{v}</span>
+      <span style={{ color: '#e6e8ea', textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
     </div>
   );
 }
@@ -2331,7 +2337,7 @@ function InfoDivider() {
   return <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: `${Math.round(8 * scale)}px ${Math.round(16 * scale)}px` }} />;
 }
 // A rounded card grouping one track's details; teal-tinted + "PLAYING" badge when active.
-function InfoCard({ name, playing, rows, badge }) {
+function InfoCard({ name, playing, rows }) {
   const scale = useContext(ScaleCtx);
   return (
     <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(14 * scale)}px`, borderRadius: 10, overflow: 'hidden',
@@ -2347,11 +2353,6 @@ function InfoCard({ name, playing, rows, badge }) {
             <span style={{ flexShrink: 0, fontSize: Math.round(9.5 * scale), fontWeight: 800, letterSpacing: 0.6, color: TEAL,
               border: `1px solid ${TEAL}`, borderRadius: 999, padding: `${Math.round(2 * scale)}px ${Math.round(7 * scale)}px` }}>PLAYING</span>
           )}
-          {!playing && badge && (
-            <span style={{ flexShrink: 0, fontSize: Math.round(9.5 * scale), fontWeight: 700, color: PLAYER_MUTED,
-              border: '1px solid rgba(255,255,255,0.14)', borderRadius: 999,
-              padding: `${Math.round(3 * scale)}px ${Math.round(7 * scale)}px` }}>{badge}</span>
-          )}
         </div>
       )}
       <div style={{ padding: `${Math.round(5 * scale)}px 0` }}>
@@ -2362,74 +2363,12 @@ function InfoCard({ name, playing, rows, badge }) {
 }
 
 function SourceOverviewCards({ info }) {
-  const scale = useContext(ScaleCtx);
-  const overview = sourceOverview(info);
-  const hasSources = overview.videoSource
-    || overview.audioSources.some(source => source.source)
-    || overview.presentationTags.length
-    || overview.detectedSources.length;
-  if (!hasSources) return null;
-
-  const badge = (label, key, accent = false) => (
-    <span key={key} style={{
-      borderRadius: 999,
-      border: `1px solid ${accent ? 'rgba(13,148,136,0.55)' : 'rgba(255,255,255,0.14)'}`,
-      background: accent ? 'rgba(13,148,136,0.14)' : 'rgba(255,255,255,0.055)',
-      color: accent ? TEAL : PLAYER_TEXT,
-      fontSize: Math.round(10 * scale),
-      fontWeight: 700,
-      padding: `${Math.round(3 * scale)}px ${Math.round(8 * scale)}px`,
-    }}>{label}</span>
-  );
-
+  const rows = sourceSpecs(info);
+  if (!rows.length) return null;
   return (
     <>
-      <InfoSectionTitle label="Sources" />
-      <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(14 * scale)}px`,
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(12ch, 1fr))', gap: Math.round(8 * scale) }}>
-        <div style={{ border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)',
-          borderRadius: 12, padding: Math.round(12 * scale), minWidth: 0 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: PLAYER_MUTED,
-            fontSize: Math.round(11 * scale), textTransform: 'uppercase', letterSpacing: 0.6 }}>
-            <HighQualityIcon style={{ fontSize: Math.round(16 * scale) }} />
-            Video
-          </div>
-          <div style={{ marginTop: Math.round(7 * scale), color: overview.videoSource ? PLAYER_TEXT : PLAYER_WARNING,
-            fontWeight: 750, fontSize: Math.round(15 * scale), overflowWrap: 'anywhere' }}>
-            {overview.videoSource || (overview.ambiguous ? 'Needs review' : 'Not identified')}
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: Math.round(8 * scale) }}>
-            {overview.presentationTags.map(tag => badge(tag, tag, true))}
-          </div>
-        </div>
-        {overview.audioSources.map((source) => (
-          <div key={source.track} style={{ border: '1px solid rgba(255,255,255,0.1)',
-            background: 'rgba(255,255,255,0.04)', borderRadius: 12, padding: Math.round(12 * scale), minWidth: 0 }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: PLAYER_MUTED,
-              fontSize: Math.round(11 * scale), textTransform: 'uppercase', letterSpacing: 0.6 }}>
-              <AudiotrackIcon style={{ fontSize: Math.round(16 * scale) }} />
-              Audio {source.track}
-            </div>
-            <div style={{ marginTop: Math.round(7 * scale), color: PLAYER_TEXT, fontWeight: 750,
-              fontSize: Math.round(14 * scale), overflowWrap: 'anywhere' }}>
-              {source.language}
-            </div>
-            <div style={{ marginTop: 4, color: source.source ? TEAL : PLAYER_WARNING,
-              fontSize: Math.round(12 * scale), fontWeight: 650 }}>
-              {source.source || 'Source needs review'}
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: Math.round(8 * scale) }}>
-              {source.platforms.map(platform => badge(platform, `${source.track}-${platform}`))}
-            </div>
-          </div>
-        ))}
-      </div>
-      {overview.ambiguous && (
-        <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(16 * scale)}px 0`,
-          color: PLAYER_WARNING, fontSize: Math.round(11.5 * scale), lineHeight: 1.45 }}>
-          Multiple sources were detected, but the filename does not identify every video/audio role.
-        </div>
-      )}
+      <InfoSectionTitle label="Source" />
+      <InfoCard rows={rows} />
       <InfoDivider />
     </>
   );
@@ -2438,7 +2377,7 @@ function SourceOverviewCards({ info }) {
 // Read-only details of the current video + all audio/subtitle tracks (the currently
 // playing one flagged). Doubles as a diagnostic: shows whether a subtitle is actually
 // selected and its format.
-function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, curAudio, curText, info }) {
+export function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, curAudio, curText, info }) {
   const scale = useContext(ScaleCtx);
   const cur = variants.find(v => v.mediaFileId === curQualityId) || variants[0] || null;
   // Full MediaInfo when the resolve carried it; otherwise the variant descriptor is
@@ -2454,7 +2393,6 @@ function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, cur
   ] : []);
   return (
     <div style={{ paddingBottom: Math.round(10 * scale) }}>
-      <SourceOverviewCards info={info} />
       {videoRows.length > 0 && (
         <>
           <InfoSectionTitle label="Video" />
@@ -2470,24 +2408,26 @@ function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, cur
           <InfoDivider />
         </>
       )}
+      <SourceOverviewCards info={info} />
 
       <InfoSectionTitle label="Audio" count={audioTracks.length} />
-      {audioTracks.length ? audioTracks.map((t, index) => (
+      {audioTracks.length ? audioTracks.map(t => (
         <InfoCard key={t.id} playing={t.id === curAudio}
-          badge={sourceOverview(info).audioSources[index]?.source || 'Review source'}
           name={t.language || t.title || `Audio ${(Number(t.id) || 0) + 1}`}
           rows={[
+            ...(t.sourceTrackIndex != null && audioSourceLabel(info, t.sourceTrackIndex)
+              ? [['Source', audioSourceLabel(info, t.sourceTrackIndex)]] : []),
             ['Format', audioCodecFull(t)],
             ...(chLayoutFull(t) ? [['Channels', chLayoutFull(t)]] : []),
-            ['Bitrate', bitrateText(t) || 'Unknown'],
-            ['Sample rate', sampleRateLabel(t) || 'Unknown'],
+            ...(bitrateText(t) ? [['Bitrate', bitrateText(t)]] : []),
+            ...(sampleRateLabel(t) ? [['Sample rate', sampleRateLabel(t)]] : []),
           ]} />
       )) : <SheetEmpty>No audio tracks</SheetEmpty>}
 
       <InfoDivider />
 
       <InfoSectionTitle label="Subtitles" count={textTracks.length} />
-      {curText < 0 && (
+      {textTracks.length > 0 && curText < 0 && (
         <div style={{ padding: `${Math.round(2 * scale)}px ${Math.round(16 * scale)}px ${Math.round(4 * scale)}px`,
           color: '#9aa0a6', fontSize: Math.round(12.5 * scale) }}>Currently off</div>
       )}
@@ -2496,8 +2436,8 @@ function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, cur
           name={t.language || t.title || `Subtitle ${(Number(t.id) || 0) + 1}`}
           rows={[
             ['Format', subFormat(t) || t.format || 'Unknown'],
-            ['Forced', isForced(t) ? 'Yes' : 'No'],
-            ...(t.defaultFlag != null ? [['Default', t.defaultFlag ? 'Yes' : 'No']] : []),
+            ...(t.forced != null ? [['Forced', isForced(t) ? 'Yes' : 'No']] : []),
+            ...(t.defaultFlag != null ? [['Default', flagEnabled(t.defaultFlag) ? 'Yes' : 'No']] : []),
           ]} />
       )) : <SheetEmpty>No subtitles</SheetEmpty>}
     </div>

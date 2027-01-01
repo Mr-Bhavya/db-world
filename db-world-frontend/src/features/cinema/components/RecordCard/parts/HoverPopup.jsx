@@ -25,7 +25,7 @@ const SPRING = { type: 'spring', stiffness: 300, damping: 30, mass: 0.85 };
 // covers the card underneath.
 const HoverPopup = ({
   record, interaction = {}, onWatchlist, onLike, onLove,
-  anchorRect, anchorRef, edgeArrowRef, stillSrc, onClose, onDismiss, onHoverEnter,
+  anchorRect, anchorRef, edgeArrowRef, stillSrc, stillPortrait = false, onClose, onDismiss, onHoverEnter,
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -230,11 +230,15 @@ const HoverPopup = ({
     >
       {/* ── Media (16:9) ── */}
       <Box sx={{ width: '100%', aspectRatio: '16/9', position: 'relative', bgcolor: '#000', overflow: 'hidden' }}>
+        {stillPortrait && stillSrc && (
+          <Box component="img" src={stillSrc} alt="" aria-hidden="true"
+            sx={{ width: '100%', height: '100%', objectFit: 'cover', position: 'absolute', inset: 0, filter: 'blur(1rem)', transform: 'scale(1.1)', opacity: 0.45 }} />
+        )}
         <Box
           component="img"
           src={stillSrc ?? tmdbImg(record.backdropPath ?? record.posterPath, 'w780')}
           alt={record.title}
-          sx={{ width: '100%', height: '100%', objectFit: 'cover', position: 'absolute', inset: 0 }}
+          sx={{ width: '100%', height: '100%', objectFit: stillPortrait ? 'contain' : 'cover', position: 'absolute', inset: 0 }}
         />
         <Box sx={{
           position: 'absolute', inset: 0,

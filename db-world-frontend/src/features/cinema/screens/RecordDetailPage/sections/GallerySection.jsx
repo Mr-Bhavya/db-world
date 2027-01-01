@@ -17,11 +17,22 @@ import ImageLightbox from '../shared/ImageLightbox';
    a page at a time instead of all-or-nothing. */
 const PAGE_SIZE = 12;
 
+export function galleryImageType(image) {
+  const known = ['Backdrop', 'Poster', 'Still', 'Logo'].find(
+    type => type.toLowerCase() === String(image?.imageType || '').toLowerCase(),
+  );
+  if (known) return known;
+  const ratio = Number(image?.aspectRatio) || (Number(image?.width) / Number(image?.height));
+  if (ratio > 0 && ratio < 0.9) return 'Portrait';
+  if (ratio > 1.2) return 'Landscape';
+  return 'Image';
+}
+
 export default function GallerySection({ record }) {
   const T = useT();
   const tmdb = record?.tmdb ?? {};
   const videos = tmdb.videos ?? [];
-  const allImages = tmdb.images ?? [];
+  const allImages = (tmdb.images ?? []).filter((image) => image?.filePath);
 
   const [activeVideo, setActiveVideo] = useState(null);
   const [lightbox, setLightbox] = useState(null);
@@ -33,12 +44,12 @@ export default function GallerySection({ record }) {
   const otherVideos = videos.filter((v) => v.type !== 'Trailer' && v.type !== 'Teaser');
 
   const imageGroups = allImages.reduce((acc, img) => {
-    const type = img.imageType ?? 'Image';
+    const type = galleryImageType(img);
     if (!acc[type]) acc[type] = [];
     acc[type].push(img);
     return acc;
   }, {});
-  const imageGroupOrder = ['Backdrop', 'Poster', 'Still', 'Logo'];
+  const imageGroupOrder = ['Backdrop', 'Poster', 'Still', 'Logo', 'Landscape', 'Portrait', 'Image'];
   const sortedImageKeys = [
     ...imageGroupOrder.filter((k) => imageGroups[k]),
     ...Object.keys(imageGroups).filter((k) => !imageGroupOrder.includes(k)),
@@ -147,17 +158,18 @@ export default function GallerySection({ record }) {
         const budget = shown[type] ?? PAGE_SIZE;
         const visible = imgs.slice(0, budget);
         const remaining = imgs.length - visible.length;
-        const isPortrait = type === 'Poster';
+        const isPortrait = type === 'Poster' || type === 'Portrait';
+        const groupLabel = type === 'Portrait' || type === 'Landscape' ? `${type} images` : `${type}s`;
         return (
           <Box key={type} sx={{ mb: 4 }}>
             <SectionHeading icon={CollectionsRounded} eyebrow="Visual gallery" action={`${visible.length} of ${imgs.length}`}>
-              {type}s
+              {groupLabel}
             </SectionHeading>
             <Box sx={{
               display: 'grid',
               gridTemplateColumns: isPortrait
-                ? { xs: 'repeat(3, 1fr)', sm: 'repeat(4, 1fr)', md: 'repeat(6, 1fr)', xl: 'repeat(8, 1fr)' }
-                : { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)', md: 'repeat(4, 1fr)', xl: 'repeat(5, 1fr)' },
+                ? { xs: 'repeat(3, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))', md: 'repeat(6, minmax(0, 1fr))', xl: 'repeat(8, minmax(0, 1fr))' }
+                : { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))', xl: 'repeat(5, minmax(0, 1fr))' },
               gap: { xs: 1, xl: 1.5 },
             }}>
               {/* The index is still needed for the lightbox's start position, so it stays a
@@ -166,11 +178,12 @@ export default function GallerySection({ record }) {
                 <LazyImage
                   key={img.filePath}
                   src={tmdbImg(img.filePath, 'w500')}
-                  alt={type}
-                  onClick={() => setLightbox({ images: imgs, startIndex: i })}
+                  alt={`${type} ${i + 1}`}
+                  onClick={() => setLightbox({ images: imgs, startIndex: i, type })}
                   sx={{
                     borderRadius: 1.5,
                     aspectRatio: isPortrait ? '2/3' : '16/9',
+                    ...(type === 'Logo' ? { bgcolor: alpha(T.text, 0.08), '& img': { objectFit: 'contain', p: 1 } } : {}),
                     border: `1px solid ${alpha(T.text, 0.07)}`,
                     transition: 'transform 0.15s, box-shadow .15s',
                     '&:hover': { transform: 'scale(1.03)', zIndex: 1, boxShadow: '0 8px 24px rgba(0,0,0,0.4)' },
@@ -213,6 +226,7 @@ export default function GallerySection({ record }) {
         <ImageLightbox
           images={lightbox.images}
           startIndex={lightbox.startIndex}
+          type={lightbox.type}
           onClose={() => setLightbox(null)}
         />
       )}

@@ -613,6 +613,11 @@ class CommonServices {
       // Convert duration to seconds for formatDuration().
       // New format stores ms; old format already in seconds.
       const toSecs = (d) => (d != null && isNewFormat) ? Math.round(d / 1000) : d;
+      const bitrateToReadable = (bps) => {
+        const value = Number(bps);
+        if (!Number.isFinite(value) || value <= 0) return null;
+        return value >= 1e6 ? `${(value / 1e6).toFixed(2)} Mb/s` : `${Math.round(value / 1e3)} kb/s`;
+      };
 
       // Build a format string safely — omits the codec part if not available
       const fmtStr = (track, raw) => {
@@ -637,7 +642,7 @@ class CommonServices {
             // (the download sheet's "34 files - 128 GB") can't add up "2.1 GB" strings.
             fileSizeBytes: Number(track?.fileSize ?? mediaFile?.fileSize) || null,
             duration: toSecs(track?.duration),
-            overallBitrate: track?.overallBitRate ? `${bytesToReadable(track.overallBitRate)}/s` : null,
+            overallBitrate: bitrateToReadable(track?.overallBitRate),
             format: track?.format,
             formatVersion: track?.formatVersion ?? raw?.Format_Version,
             videoCount: track?.videoCount,
@@ -647,6 +652,8 @@ class CommonServices {
             encodedApplication: track?.encodedApplication ?? raw?.Encoded_Application,
             encodedLibrary: track?.encodedLibrary ?? raw?.Encoded_Library,
             isStreamable: track?.isStreamable === 'Yes' || raw?.IsStreamable === 'Yes',
+            fastStart: ['MPEG-4', 'MP4', 'QuickTime'].includes(track?.format)
+              && (track?.isStreamable === 'Yes' || raw?.IsStreamable === 'Yes'),
           };
         } else if (this.isRealVideoTrack(track, raw) && !mediaDetails.video?.format) {
           const durSecs = toSecs(track?.duration);
@@ -655,6 +662,9 @@ class CommonServices {
             resolution: (track?.width && track?.height)
               ? `${track.width}x${track.height}`
               : null,
+            resolutionLabel: track?.resolutionLabel,
+            displayWidth: track?.displayWidth,
+            displayHeight: track?.displayHeight,
             aspectRatio: track?.displayAspectRatio ?? raw?.DisplayAspectRatio_String ?? 'N/A',
             format: fmtStr(track, raw),
             formatProfile: track?.formatProfile ?? raw?.Format_Profile,
@@ -685,7 +695,7 @@ class CommonServices {
             language: this.getLanguageName(track?.language),
             title: track?.title,
             format: fmtStr(track, raw),
-            bitRate: track?.bitRate ? `${bytesToReadable(track.bitRate)}/s` : null,
+            bitRate: bitrateToReadable(track?.bitRate),
             channels: track?.channels,
             channelLayout: track?.channelLayout ?? raw?.ChannelLayout,
             samplingRate: track?.samplingRate,
@@ -698,7 +708,7 @@ class CommonServices {
             title: track?.title,
             format: fmtStr(track, raw),
             codecID: track?.codecID ?? raw?.CodecID,
-            bitRate: (track?.bitRate > 0) ? `${bytesToReadable(track.bitRate)}/s` : 'Unknown',
+            bitRate: bitrateToReadable(track?.bitRate),
             frameCount: track?.frameCount ?? (raw?.FrameCount != null ? Number(raw.FrameCount) : null),
             duration: toSecs(track?.duration),
             forced: track?.forced,

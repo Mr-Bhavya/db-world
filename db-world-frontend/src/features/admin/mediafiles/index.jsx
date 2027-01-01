@@ -519,6 +519,11 @@ function OverviewFacts({ file, pv, generalTrack }) {
   const r = pv ? resolutionView({ ...pv, fileName: file.fileName }) : null;
   const fr = pv?.frameRate ? `${parseFloat(pv.frameRate).toFixed(3).replace(/\.?0+$/, '')} fps` : null;
   const facts = [
+    ['File ID', file.id],
+    ['Filename', file.fileName],
+    ['Original filename', file.technicalInfo?.originalFileName || 'Not recorded'],
+    ['Media type', file.mimeType || 'Not reported'],
+    ['Ingestion job', file.ingestionJobId || 'Not recorded'],
     ['Container', generalTrack?.format],
     ['Resolution', r?.label ? `${r.label}${r.dispW ? ` · ${r.dispW}×${r.dispH}` : ''}` : null],
     ['Video codec', pv && !isCoverArt(pv.format) ? pv.format : file.videoCodec],
@@ -530,7 +535,8 @@ function OverviewFacts({ file, pv, generalTrack }) {
     ['Audio', audio ? [audio.format, audio.channels ? `${audio.channels}ch` : null, audio.language?.toUpperCase()].filter(Boolean).join(' · ') : null],
     ['Audio bitrate', fmtBitrate(audio?.bitRate)],
     ['Overall bitrate', fmtBitrate(generalTrack?.overallBitRate)],
-    ['Tracks', `${generalTrack?.videoCount ?? 0} video · ${generalTrack?.audioCount ?? 0} audio · ${generalTrack?.textCount ?? 0} subtitle`],
+    ['Tracks', ['Video', 'Audio', 'Text', 'Image'].map(type =>
+      `${(file.tracks || []).filter(track => track.type === type).length} ${type === 'Text' ? 'subtitle' : type.toLowerCase()}`).join(' · ')],
     ['Duration', fmtDuration(generalTrack?.duration)],
     ['Size', fmtBytes(file.fileSize)],
     ['Linked record', file.recordId
@@ -563,7 +569,7 @@ function TechnicalSourceCards({ file }) {
   const S = adminSurface(T);
   const technical = file?.technicalInfo;
   const audioTracks = (file?.tracks || []).filter(track => track.type === 'Audio');
-  if (!technical && audioTracks.length < 2) return null;
+  if (!technical) return null;
 
   const audioSources = new Map(
     (technical?.audioSources || []).map(source => [Number(source.track), source]),
@@ -574,12 +580,19 @@ function TechnicalSourceCards({ file }) {
     <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1.5 }}>
       <Stack direction="row" alignItems="center" spacing={1} mb={1}>
         <InfoOutlineRounded sx={{ color: T.teal, fontSize: 18 }} />
-        <Typography variant="body2" fontWeight={700} sx={{ color: T.text }}>Source overview</Typography>
+        <Typography variant="body2" fontWeight={700} sx={{ color: T.text }}>Source provenance</Typography>
         {technical?.originalFileName && (
           <Chip label={technical.originalFileName} size="small"
             title={technical.originalFileName}
             sx={{ ...neutralChipSx(T, S), maxWidth: '55vw', '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }} />
         )}
+      </Stack>
+      <Typography variant="caption" sx={{ color: T.textMuted, display: 'block', mb: 1 }}>
+        Source labels are unverified. Unknown audio sources are not a playback error.
+      </Typography>
+      <Stack direction="row" gap={0.5} flexWrap="wrap" mb={1} useFlexGap>
+        {(technical?.detectedSources || []).map(tag => <Chip key={tag} label={tag} size="small" sx={neutralChipSx(T, S)} />)}
+        {technical?.releaseGroup && <Chip label={`Release group: ${technical.releaseGroup}`} size="small" sx={neutralChipSx(T, S)} />}
       </Stack>
       {technical?.ambiguous && (
         <Alert severity="warning" variant="outlined" sx={{ mb: 1, py: 0, color: T.text, borderColor: alpha(T.warning, 0.4) }}>
@@ -593,9 +606,10 @@ function TechnicalSourceCards({ file }) {
             <Typography variant="caption" fontWeight={700} sx={{ color: T.textMuted, textTransform: 'uppercase' }}>Video</Typography>
           </Stack>
           <Typography variant="body2" fontWeight={750} sx={{ color: technical?.videoSource ? T.text : T.warning, mt: 0.75 }}>
-            {technical?.videoSource || 'Needs review'}
+            {technical?.videoSource || 'Not identified'}
           </Typography>
           <Stack direction="row" gap={0.5} flexWrap="wrap" mt={0.75} useFlexGap>
+            {(technical?.videoPlatforms || []).map(platform => <Chip key={platform} label={platform} size="small" sx={neutralChipSx(T, S)} />)}
             {presentationTags.map(tag => <Chip key={tag} label={tag} size="small" sx={tintChip(T.teal)} />)}
           </Stack>
         </Box>
@@ -610,11 +624,11 @@ function TechnicalSourceCards({ file }) {
                 <Typography variant="caption" fontWeight={700} sx={{ color: T.textMuted, textTransform: 'uppercase' }}>
                   Audio {index + 1}
                 </Typography>
-                {index === 0 && <Chip label="Primary" size="small" sx={{ ...tintChip(T.success), height: 18, fontSize: '0.6rem' }} />}
+                {String(track.defaultTrack).toLowerCase() === 'yes' && <Chip label="Default" size="small" sx={{ ...neutralChipSx(T, S), height: 18, fontSize: '0.6rem' }} />}
               </Stack>
               <Typography variant="body2" fontWeight={700} sx={{ color: T.text, mt: 0.75 }}>{label}</Typography>
-              <Typography variant="caption" sx={{ color: source?.source ? T.teal : T.warning, display: 'block', mt: 0.25 }}>
-                {source?.source || 'Source needs review'}
+              <Typography variant="caption" sx={{ color: source?.source ? T.teal : T.textMuted, display: 'block', mt: 0.25 }}>
+                {source?.source || ((source?.platforms?.length ?? 0) > 0 ? 'Source type not identified' : 'Not identified')}
               </Typography>
               {(source?.platforms?.length ?? 0) > 0 && (
                 <Stack direction="row" gap={0.5} flexWrap="wrap" mt={0.75} useFlexGap>
@@ -624,6 +638,24 @@ function TechnicalSourceCards({ file }) {
             </Box>
           );
         })}
+      </Box>
+      <Box component="details" sx={{ mt: 1.5, color: T.text }}>
+        <Box component="summary" sx={{ cursor: 'pointer', typography: 'body2', py: 1 }}>
+          Original file probe (before processing)
+        </Box>
+        {technical.sourceFile ? (
+          <>
+            <Typography variant="body2">
+              {fmtBytes(technical.sourceFile.fileSize)} · {technical.sourceFile.mimeType || 'Media type not reported'}
+            </Typography>
+            {(technical.sourceFile.tracks || []).map((track, index) => (
+              <Box key={index} sx={{ mt: 1 }}>
+                <Typography variant="body2" fontWeight={700}>{track.type} {index + 1}</Typography>
+                <RawFieldGrid data={track.rawMediaInfo} />
+              </Box>
+            ))}
+          </>
+        ) : <Typography variant="body2" color="text.secondary">Not recorded for this older import. Rescanning cannot recover metadata removed during processing.</Typography>}
       </Box>
     </Box>
   );
@@ -848,7 +880,7 @@ function TrackDetailModal({ fileId, onClose, onRescan, onRepair, onLink, onCopyP
                 <Tooltip title="Delete"><IconButton size="small" onClick={() => { onDelete([fileId]); onClose(); }} sx={{ color: T.textMuted, '&:hover': { color: T.error } }}><DeleteOutlineRounded fontSize="small" /></IconButton></Tooltip>
               </>
             ))}
-            <IconButton size="small" onClick={onClose} sx={{ color: T.textMuted, '&:hover': { color: T.text } }}><CloseRounded fontSize="small" /></IconButton>
+            <IconButton size="small" aria-label="Close file details" onClick={onClose} sx={{ color: T.textMuted, '&:hover': { color: T.text } }}><CloseRounded fontSize="small" /></IconButton>
           </Stack>
         </Stack>
       </Box>

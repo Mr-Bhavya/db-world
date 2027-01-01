@@ -1,11 +1,9 @@
 import React from 'react';
 import { Box, IconButton, Stack, Tooltip, Button } from '@mui/material';
-import { ContentCopy, ExpandLess, ExpandMore, InfoOutlined } from '@mui/icons-material';
+import { ContentCopy, InfoOutlined } from '@mui/icons-material';
 import JobActions from './JobActions';
 
 export function BottomActions({
-  logOpen,
-  onToggleLogs,
   onCopyUrl,
   onOpenInfo,
   hasUri,
@@ -27,14 +25,8 @@ export function BottomActions({
 
   const utility = compact ? (
     <>
-      <Tooltip title={logOpen ? 'Hide logs' : 'Logs'}>
-        <IconButton size="small" onClick={onToggleLogs} sx={iconSx}
-          aria-label={logOpen ? 'Hide logs' : 'Show logs'} aria-expanded={logOpen}>
-          {logOpen ? <ExpandLess sx={{ fontSize: 18 }} /> : <ExpandMore sx={{ fontSize: 18 }} />}
-        </IconButton>
-      </Tooltip>
-      <Tooltip title="Job info">
-        <IconButton size="small" onClick={onOpenInfo} sx={iconSx} aria-label="Open job information">
+      <Tooltip title="Job details and logs">
+        <IconButton size="small" onClick={onOpenInfo} sx={iconSx} aria-label="Open job details and logs">
           <InfoOutlined sx={{ fontSize: 18 }} />
         </IconButton>
       </Tooltip>
@@ -48,18 +40,9 @@ export function BottomActions({
     </>
   ) : (
     <>
-      <Button
-        size="small"
-        variant="text"
-        startIcon={logOpen ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
-        onClick={onToggleLogs}
-        aria-expanded={logOpen}
-        sx={pillSx}
-      >
-        {logOpen ? 'Hide Logs' : 'Logs'}
-      </Button>
-      <Button size="small" variant="text" startIcon={<InfoOutlined fontSize="small" />} onClick={onOpenInfo} sx={pillSx}>
-        Info
+      <Button size="small" color="inherit" variant="text" startIcon={<InfoOutlined fontSize="small" />} onClick={onOpenInfo}
+        aria-label="Open job details and logs" sx={pillSx}>
+        Details
       </Button>
       {hasUri ? (
         <Button size="small" variant="text" startIcon={<ContentCopy fontSize="small" />} onClick={onCopyUrl} sx={pillSx}>

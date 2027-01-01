@@ -8,6 +8,56 @@
 
 **Tech Stack:** Spring Boot (Java 21), React 18, MUI v6, TanStack Query, Framer Motion, notistack, Zustand.
 
+## Current inspection behavior
+
+Live jobs and history now share a single Details action with Overview and Logs tabs.
+The Logs tab retains refresh and HTML report download. Download transfer bytes are
+tracked independently from processing progress (FFmpeg progress uses milliseconds,
+not bytes). Completion snapshots persist transfer totals, timing and file outcomes
+for inspection after live-state eviction or restart. V16 adds the snapshot and
+non-secret authentication flag; existing history keeps its available database
+metadata, but previously unrecorded timing and file outcomes cannot be recovered.
+Aria2 polling requests file metadata until a single-file name resolves, then returns
+to progress-only polling. Missing source filenames are labelled as awaiting resolution; remote-source paths
+and absent season/episode mappings are explicitly marked as not applicable.
+
+## Media metadata and version handling
+
+Ingestion retains every import, including repeated sources. Existing files are never
+intentionally replaced: filename collisions receive ` - v2`, ` - v3`, etc. The first
+copy has no suffix. Canonical names use `Title (Year) - Resolution - Codec - Bit depth
+- Source.ext`; episode names use `Series - S01E01 - Episode - technical details.ext`.
+Unknown source, resolution and bit depth are omitted rather than invented.
+
+Source labels are claims parsed from the original filename, not facts verified by
+MediaInfo. DCPRip is recognized. Audio source assignments follow the retained/reordered
+audio tracks instead of assuming the source of the video applies to each audio track.
+The original filename and pre-processing probe (original size, tracks and raw tags)
+persist in the existing technical-info JSON. Only admin file detail includes that
+probe snapshot; record/file lists omit it. Older imports cannot recover tags already
+removed by processing.
+Rescan refreshes filename-source detection from the retained original filename,
+without overwriting an existing video-source assignment or the original probe.
+Provider tokens adjacent to a video WEB release marker are recorded as video claims.
+Language-labelled audio provider claims are attached only when that language uniquely
+matches a retained audio track; conflicting or duplicate-language matches stay unknown.
+Rescan can refresh these claims when the original filename and output track languages
+are available. `IT` requires a preceding resolution marker to reduce title-word matches.
+
+Processing removes global, stream and chapter metadata, then restores intended
+languages, audio defaults and forced-subtitle flags. Processing failures no longer
+silently promote the unprocessed source. MP4-family output requests fast start;
+Matroska streamability is not labelled as MP4 fast start. Bitrates are displayed in
+bits per second, not byte-size units.
+
+The player prioritizes current video, file size/duration, audio and subtitles without
+original release filenames or missing-source warnings. Downloads prioritize quality,
+codec, source claim, version, size and languages; expandable File details retains the
+final filename, exact geometry and all audio/subtitle tracks. Admin keeps original and
+final names, media type, job/file IDs, source claims, timestamps and raw track details.
+The native Android info sheet receives video and audio source details for each quality
+variant and clears unavailable details when the active quality changes.
+
 ---
 
 ## File Map

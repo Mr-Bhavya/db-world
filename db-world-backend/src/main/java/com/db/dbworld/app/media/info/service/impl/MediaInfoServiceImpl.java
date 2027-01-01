@@ -112,7 +112,8 @@ public class MediaInfoServiceImpl implements MediaInfoService {
             try {
                 entity.setTechnicalInfoJson(objectMapper.writeValueAsString(carriedTechnicalInfo));
             } catch (Exception e) {
-                log.warn("Failed to persist technical info for {}: {}", filePath.getFileName(), e.getMessage());
+                log.error("Failed to persist technical info for {}", filePath.getFileName(), e);
+                throw new IllegalStateException("Failed to persist media provenance", e);
             }
         }
         // A prior/manual episode value overrides the filename auto-parse from buildEntity.
@@ -157,7 +158,7 @@ public class MediaInfoServiceImpl implements MediaInfoService {
             eventPublisher.publishEvent(new MediaFilesChangedEvent(recordId));
         }
 
-        return toDto(saved);
+        return toDto(saved, true);
     }
 
     @Override
@@ -174,7 +175,22 @@ public class MediaInfoServiceImpl implements MediaInfoService {
         // Don't delete here — collectAndPersist replaces the existing row for this path and carries
         // the storyboard forward. Deleting first would drop the scrub preview.
         log.info("Rescan re-collecting path={} (id={})", filePath, mediaFileId);
-        return collectAndPersist(filePath, recordId, jobId);
+        MediaTechnicalInfo previous = readTechnicalInfo(existing);
+        MediaTechnicalInfo refreshed = previous;
+        if (previous != null && previous.originalFileName() != null) {
+            MediaTechnicalInfo detected = MediaTagResolver.buildTechnicalInfo(previous.originalFileName());
+            refreshed = new MediaTechnicalInfo(previous.originalFileName(),
+                    previous.videoSource() != null ? previous.videoSource() : detected.videoSource(),
+                    previous.audioSources(), detected.detectedSources(), detected.platforms(),
+                    detected.presentationTags(), detected.releaseGroup(),
+                    previous.videoSource() == null && detected.ambiguous(), previous.sourceFile(),
+                    detected.videoPlatforms());
+            refreshed = MediaTagResolver.withLanguageAudioProviders(refreshed, existing.getTracks().stream()
+                    .filter(AudioTrackEntity.class::isInstance)
+                    .sorted(Comparator.comparing(TrackEntity::getStreamOrder, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .map(track -> ((AudioTrackEntity) track).getLanguage()).toList());
+        }
+        return collectAndPersist(filePath, recordId, jobId, refreshed);
     }
 
     @Override
@@ -189,6 +205,12 @@ public class MediaInfoServiceImpl implements MediaInfoService {
     @Transactional(readOnly = true)
     public Optional<MediaFileDto> getById(String id) {
         return mediaFileRepository.findById(id).map(this::toDto);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<MediaFileDto> getAdminById(String id) {
+        return mediaFileRepository.findById(id).map(entity -> toDto(entity, true));
     }
 
     @Override
@@ -344,7 +366,7 @@ public class MediaInfoServiceImpl implements MediaInfoService {
                 .fileSize(entity.getFileSize())
                 .mimeType(entity.getMimeType())
                 .ingestionJobId(entity.getIngestionJobId())
-                .technicalInfo(readTechnicalInfo(entity))
+                .technicalInfo(displayTechnicalInfo(entity, false))
                 .tmdbSeasonNumber(entity.getTmdbSeasonNumber())
                 .tmdbEpisodeNumber(entity.getTmdbEpisodeNumber())
                 .createdAt(entity.getCreatedAt())
@@ -716,7 +738,12 @@ public class MediaInfoServiceImpl implements MediaInfoService {
 
     @Override
     public MediaFileDto toDto(MediaFileEntity entity) {
+        return toDto(entity, false);
+    }
+
+    private MediaFileDto toDto(MediaFileEntity entity, boolean includeSourceFile) {
         List<TrackDto> trackDtos = entity.getTracks().stream()
+                .sorted(Comparator.comparing(TrackEntity::getStreamOrder, Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(this::toTrackDto)
                 .toList();
 
@@ -731,7 +758,7 @@ public class MediaInfoServiceImpl implements MediaInfoService {
                 .fileSize(entity.getFileSize())
                 .mimeType(entity.getMimeType())
                 .ingestionJobId(entity.getIngestionJobId())
-                .technicalInfo(readTechnicalInfo(entity))
+                .technicalInfo(displayTechnicalInfo(entity, includeSourceFile))
                 .tmdbSeasonNumber(entity.getTmdbSeasonNumber())
                 .tmdbEpisodeNumber(entity.getTmdbEpisodeNumber())
                 .createdAt(entity.getCreatedAt())
@@ -754,6 +781,11 @@ public class MediaInfoServiceImpl implements MediaInfoService {
             log.warn("Failed to read technical info for mediaFileId={}: {}", entity.getId(), e.getMessage());
             return null;
         }
+    }
+
+    private MediaTechnicalInfo displayTechnicalInfo(MediaFileEntity entity, boolean includeSourceFile) {
+        MediaTechnicalInfo info = readTechnicalInfo(entity);
+        return info == null || includeSourceFile ? info : info.withoutSourceFile();
     }
 
     @SuppressWarnings("unchecked")

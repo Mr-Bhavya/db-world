@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
+  Button,
   Chip,
+  Collapse,
   CircularProgress,
   Dialog,
   Drawer,
@@ -18,6 +20,9 @@ import DownloadIcon from '@mui/icons-material/Download';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import DoneRoundedIcon from '@mui/icons-material/DoneRounded';
+import AudioFileRoundedIcon from '@mui/icons-material/AudioFileRounded';
+import SubtitlesRoundedIcon from '@mui/icons-material/SubtitlesRounded';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 
 import { useT } from '@shared/theme/ThemeContext';
 import { notify } from '@shared/notify';
@@ -37,17 +42,13 @@ import { getCodec, getHdrTags, getQuality, qualityRank } from '../../media/helpe
 import { QUALITY_META } from '../../media/constants';
 import { pickAutoQuality } from '../../media/pickAutoQuality';
 import { episodeRefOf } from '../../utils/episodeUtils';
+import { fileSpecs, videoSpecs } from '../../player/hybrid/mediaSpecs';
 
 const DbWorldDownload = registerPlugin('DbWorldDownload');
 
 const ALL = 'ALL';
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
-
-const fmtMbps = (bps) => {
-  const n = Number(bps);
-  return Number.isFinite(n) && n > 0 ? `${(n / 1e6).toFixed(1)} Mbps` : null;
-};
 
 const fmtDuration = (secs) => {
   const n = Number(secs);
@@ -212,6 +213,7 @@ function EpisodeHeader({ ep, onPlay, onRequest, requests }) {
 
 function FileRow({ file, recommended, poster, title, plate }) {
   const T = useT();
+  const theme = useTheme();
   // Separate flags: a shared one put the spinner in the download button while the COPY
   // request was in flight. Each action still blocks the other, so one tap can't fire two
   // URL resolutions at once.
@@ -219,6 +221,8 @@ function FileRow({ file, recommended, poster, title, plate }) {
   const [busyCopy, setBusyCopy] = useState(false);
   const [done, setDone] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = React.useId();
   const busy = busyDownload || busyCopy;
 
   const quality = getQuality(file?.video ?? {}, file?.general?.fileName);
@@ -227,15 +231,36 @@ function FileRow({ file, recommended, poster, title, plate }) {
   const meta = QUALITY_META[quality] ?? QUALITY_META.Unknown;
 
   const bits = [
-    file?.video?.resolution,
     file?.general?.fileSize,
-    fmtMbps(file?.video?.bitRate),
-    file?.video?.bitDepth ? `${file.video.bitDepth}-bit` : null,
     fmtDuration(file?.general?.duration),
   ].filter(Boolean);
 
   const audio = Array.isArray(file?.audio) ? file.audio : [];
   const subs = Array.isArray(file?.subtitle) ? file.subtitle : [];
+  const audioSources = new Map((file?.technicalInfo?.audioSources ?? []).map(item => [Number(item.track), item]));
+  const version = file?.general?.fileName?.match(/(?: - v|\.v)(\d+)\.[^.]+$/i)?.[1];
+  const source = file?.technicalInfo?.videoSource;
+  const videoClaim = [...(file?.technicalInfo?.videoPlatforms ?? []), source].filter(Boolean).join(' ');
+  const description = [quality !== 'Unknown' ? meta.label : 'Quality not reported', codec,
+    file?.video?.bitDepth > 8 ? `${file.video.bitDepth}-bit` : null, videoClaim || null,
+    version ? `Version ${version}` : null].filter(Boolean).join(' · ');
+  const details = [
+    ['Filename', file?.general?.fileName || 'Not reported'],
+    ...videoSpecs(file),
+    ...fileSpecs(file).filter(([label]) => !['Size', 'Duration'].includes(label)),
+    ...audio.map((track, index) => [`Audio ${index + 1}`, [
+      track.language || 'Unknown language', track.format, track.channels ? `${track.channels}ch` : null,
+      track.bitRate, track.title,
+    ].filter(Boolean).join(' · ')]),
+    ...audio.map((_, index) => {
+      const claim = audioSources.get(index + 1);
+      return [`Audio ${index + 1} source`, [...(claim?.platforms ?? []), claim?.source].filter(Boolean).join(' · ')];
+    }).filter(([, value]) => value),
+    ...subs.map((track, index) => [`Subtitle ${index + 1}`, [
+      track.language || 'Unknown language', track.format, track.title,
+      String(track.forced).toLowerCase() === 'yes' || track.forced === true ? 'Forced' : null,
+    ].filter(Boolean).join(' · ')]),
+  ];
 
   const download = async () => {
     if (busy) return;
@@ -302,7 +327,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
   return (
     <Box
       sx={{
-        display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 },
+        display: 'flex', alignItems: 'flex-start', gap: { xs: 1, sm: 1.5 },
         p: { xs: 1.25, sm: 1.5 }, borderRadius: 2,
         border: `1px solid ${recommended ? alpha(T.teal, 0.35) : 'transparent'}`,
         bgcolor: recommended ? alpha(T.teal, 0.08) : 'transparent',
@@ -330,18 +355,12 @@ function FileRow({ file, recommended, poster, title, plate }) {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography sx={{
           color: T.text, fontWeight: 600, fontSize: { xs: '0.78rem', sm: '0.82rem' },
-          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          overflowWrap: 'anywhere',
         }}>
-          {file?.general?.fileName ?? 'Untitled file'}
+          {description}
         </Typography>
 
-        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center', mt: 0.75 }}>
-          <Chip label={meta.label} size="small" sx={{
-            height: 19, fontSize: '0.6rem', fontWeight: 800, letterSpacing: 0.4,
-            bgcolor: alpha(meta.color, 0.22), color: meta.color,
-            border: `1px solid ${alpha(meta.color, 0.4)}`,
-            '& .MuiChip-label': { px: 0.7 },
-          }} />
+        {(hdr.length > 0 || recommended) && <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center', mt: 0.5 }}>
           {hdr.map((h) => (
             <Chip key={h} label={h} size="small" sx={{
               height: 19, fontSize: '0.6rem', fontWeight: 800,
@@ -350,13 +369,6 @@ function FileRow({ file, recommended, poster, title, plate }) {
               '& .MuiChip-label': { px: 0.7 },
             }} />
           ))}
-          {codec && (
-            <Chip label={codec} size="small" sx={{
-              height: 19, fontSize: '0.6rem', fontWeight: 700,
-              bgcolor: alpha(T.text, 0.08), color: T.textMuted,
-              '& .MuiChip-label': { px: 0.7 },
-            }} />
-          )}
           {recommended && (
             <Chip label="BEST FOR YOU" size="small" sx={{
               height: 19, fontSize: '0.58rem', fontWeight: 800, letterSpacing: 0.5,
@@ -365,7 +377,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
               '& .MuiChip-label': { px: 0.7 },
             }} />
           )}
-        </Box>
+        </Box>}
 
         {bits.length > 0 && (
           <Typography sx={{ color: T.textFaint, fontSize: '0.7rem', fontWeight: 500, mt: 0.75 }}>
@@ -374,38 +386,44 @@ function FileRow({ file, recommended, poster, title, plate }) {
         )}
 
         {(audio.length > 0 || subs.length > 0) && (
-          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.85 }}>
-            {audio.slice(0, 3).map((a, i) => (
-              <Chip
-                key={`a${i}`}
-                label={[a.language, a.format?.split('(')[0]?.trim(), a.channels ? `${a.channels}ch` : null]
-                  .filter(Boolean).join(' · ')}
-                size="small"
-                sx={{
-                  height: 20, fontSize: '0.62rem', fontWeight: 600,
-                  bgcolor: alpha(T.text, 0.06), color: T.textMuted,
-                  border: `1px solid ${alpha(T.text, 0.09)}`,
-                  '& .MuiChip-label': { px: 0.8 },
-                }}
-              />
-            ))}
-            {audio.length > 3 && (
-              <Chip label={`+${audio.length - 3} audio`} size="small" sx={{
-                height: 20, fontSize: '0.62rem', fontWeight: 600,
-                bgcolor: alpha(T.text, 0.06), color: T.textFaint,
-                '& .MuiChip-label': { px: 0.8 },
-              }} />
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
+            {audio.length > 0 && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+                <AudioFileRoundedIcon aria-hidden sx={{ fontSize: 16, color: T.textMuted }} />
+                <Typography variant="caption" sx={{ color: T.textMuted, overflowWrap: 'anywhere' }}>
+                  {[...new Set(audio.map((track, index) => {
+                    const providers = audioSources.get(index + 1)?.platforms ?? [];
+                    return `${track.language || 'Unknown language'}${providers.length ? ` (${providers.join(', ')})` : ''}`;
+                  }))].join(', ')}
+                </Typography>
+              </Box>
             )}
             {subs.length > 0 && (
-              <Chip label={`${subs.length} subtitle${subs.length === 1 ? '' : 's'}`} size="small" sx={{
-                height: 20, fontSize: '0.62rem', fontWeight: 600,
-                bgcolor: alpha('#6366f1', 0.14), color: '#a5b4fc',
-                border: `1px solid ${alpha('#6366f1', 0.28)}`,
-                '& .MuiChip-label': { px: 0.8 },
-              }} />
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+                <SubtitlesRoundedIcon aria-hidden sx={{ fontSize: 16, color: T.textMuted }} />
+                <Typography variant="caption" sx={{ color: T.textMuted, overflowWrap: 'anywhere' }}>
+                  Subtitles: {[...new Set(subs.map(track => track.language || 'Unknown language'))].join(', ')}
+                </Typography>
+              </Box>
             )}
           </Box>
         )}
+        <Button size="small" aria-expanded={detailsOpen} aria-controls={detailsId}
+          onClick={() => setDetailsOpen(open => !open)}
+          endIcon={<ExpandMoreRoundedIcon sx={{ transform: detailsOpen ? 'rotate(180deg)' : 'none' }} />}
+          sx={{ color: T.textMuted, textTransform: 'none', mt: 0.25, px: 0, minHeight: theme.spacing(5) }}>
+          {detailsOpen ? 'Hide file details' : 'File details'}
+        </Button>
+        <Collapse in={detailsOpen}>
+          <Box id={detailsId} component="dl" sx={{ m: 0, mt: 1 }}>
+            {details.map(([label, value]) => (
+              <Box key={label} sx={{ mb: 1 }}>
+                <Typography component="dt" variant="caption" sx={{ color: T.textMuted }}>{label}</Typography>
+                <Typography component="dd" variant="body2" sx={{ m: 0, color: T.text, overflowWrap: 'anywhere' }}>{value}</Typography>
+              </Box>
+            ))}
+          </Box>
+        </Collapse>
       </Box>
 
       {/* Two explicit actions instead of one row-wide click target: copying a link and
@@ -417,7 +435,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
             disabled={busy}
             aria-label={`Copy link to ${file?.general?.fileName ?? 'file'}`}
             sx={{
-              width: 36, height: 36,
+              width: theme.spacing(5.5), height: theme.spacing(5.5),
               color: copied ? '#4ade80' : T.textMuted,
               bgcolor: copied ? alpha('#22c55e', 0.14) : 'transparent',
               border: `1px solid ${copied ? alpha('#22c55e', 0.4) : alpha(T.text, 0.12)}`,
@@ -438,7 +456,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
             disabled={busy}
             aria-label={`Download ${quality} ${file?.general?.fileName ?? ''}`}
             sx={{
-              width: 40, height: 40,
+              width: theme.spacing(5.5), height: theme.spacing(5.5),
               bgcolor: done ? alpha('#22c55e', 0.18) : alpha(T.text, 0.08),
               border: `1px solid ${done ? alpha('#22c55e', 0.45) : alpha(T.text, 0.14)}`,
               color: done ? '#4ade80' : T.text,

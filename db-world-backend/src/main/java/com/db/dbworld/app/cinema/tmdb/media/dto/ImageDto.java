@@ -13,6 +13,8 @@ public class ImageDto {
 
     private String filePath;
 
+    private String imageType;
+
     private double aspectRatio;
 
     private int width;

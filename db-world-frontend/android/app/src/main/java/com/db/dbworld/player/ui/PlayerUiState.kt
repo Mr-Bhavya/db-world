@@ -58,5 +58,14 @@ class PlayerUiState {
     // format) and the record page's tech badges for the pause card.
     var videoSpecs by mutableStateOf<List<com.db.dbworld.player.PlayerSpec>>(emptyList())
     var fileSpecs by mutableStateOf<List<com.db.dbworld.player.PlayerSpec>>(emptyList())
+    var sourceSpecs by mutableStateOf<List<com.db.dbworld.player.PlayerSpec>>(emptyList())
     var badges by mutableStateOf<List<com.db.dbworld.player.PlayerBadge>>(emptyList())
+
+    fun applyVariantInfo(variant: com.db.dbworld.player.PlayerVariant) {
+        videoSpecs = variant.videoSpecs
+        fileSpecs = variant.fileSpecs
+        sourceSpecs = variant.sourceSpecs
+        badges = variant.badges
+        audioInfo = variant.audioInfo
+    }
 }

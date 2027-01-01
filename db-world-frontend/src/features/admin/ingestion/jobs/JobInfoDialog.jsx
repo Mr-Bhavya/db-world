@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -11,6 +11,9 @@ import {
   LinearProgress,
   Stack,
   Typography,
+  Button,
+  Tabs,
+  Tab,
 } from '@mui/material';
 import {
   CloseRounded,
@@ -22,6 +25,7 @@ import {
   PlaylistPlayRounded,
   SettingsRounded,
   SpeedRounded,
+  ArticleOutlined,
 } from '@mui/icons-material';
 import { useQuery } from '@tanstack/react-query';
 import SheetDialog from '@shared/components/SheetDialog';
@@ -29,8 +33,10 @@ import { notify } from '@shared/notify';
 import CommonServices from '@shared/services/CommonServices';
 import { useT } from '@shared/theme';
 import { adminSurface } from '@features/admin/adminUi';
-import { formatBytes, formatDurationMs, formatEta, formatSpeed } from '../utils/format';
+import { formatBytes, formatSize, formatDurationMs, formatEta, formatSpeed } from '../utils/format';
 import { getJobDetails } from '../services/ingestionApi';
+import LogViewerDrawer from './LogViewerDrawer';
+import { resolveJobDetails } from './jobDetails';
 
 function DetailCard({ icon: Icon, title, children, T, S }) {
   return (
@@ -48,31 +54,33 @@ function Fact({ label, children }) {
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(7.5rem, 0.55fr) minmax(0, 1fr)', gap: 1, py: 0.35 }}>
       <Typography variant="caption" color="text.secondary">{label}</Typography>
-      <Typography variant="caption" fontWeight={650} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{children ?? 'Not set'}</Typography>
+      <Typography variant="caption" fontWeight={650} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{children ?? 'Unavailable'}</Typography>
     </Box>
   );
 }
 
 function valueLabel(value) {
-  if (value == null || value === '') return 'Not set';
+  if (value == null || value === '') return 'Unavailable';
   return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
 }
 
 export default function JobInfoDialog({ job, open, onClose }) {
   const T = useT();
   const S = adminSurface(T);
-  const { data, isLoading } = useQuery({
+  const [tab, setTab] = useState('overview');
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['ingestion-job-details', job?.jobId],
     queryFn: () => getJobDetails(job.jobId),
     enabled: Boolean(open && job?.jobId),
-    refetchInterval: open ? 5_000 : false,
+    refetchInterval: query => open && !resolveJobDetails(query.state.data, job).terminal ? 5_000 : false,
   });
 
-  const live = data?.live || job || {};
-  const params = data?.params || {};
+  const { live, params, transfer, terminal, isDownloading } = resolveJobDetails(data, job);
   const progress = live.progress || {};
-  const percent = Math.min(100, Math.max(0, Number(live.overallPercent ?? progress.percent ?? 0)));
+  const percent = ['SUCCESS', 'COMPLETED'].includes(live.status) ? 100
+    : Math.min(100, Math.max(0, Number(live.overallPercent ?? progress.percent ?? 0)));
   const paused = live.status === 'PAUSED' || progress.phase === 'aria2-paused';
+  const isYoutube = live.sourceType === 'YOUTUBE';
   const files = Array.isArray(live.files) ? live.files : [];
   const sourceName = useMemo(() => {
     if (!params.uri) return 'No external URL';
@@ -91,7 +99,9 @@ export default function JobInfoDialog({ job, open, onClose }) {
   };
 
   return (
-    <SheetDialog open={open} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: { bgcolor: S.card } }}>
+    <SheetDialog open={open} onClose={onClose} fullWidth maxWidth="md"
+      contentSx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
+      PaperProps={{ sx: { bgcolor: S.card, backgroundImage: 'none', height: '85vh' } }}>
       <DialogTitle sx={{ pr: 6, borderBottom: `1px solid ${S.divider}` }}>
         <Stack direction="row" spacing={1} alignItems="center">
           <InfoOutlined sx={{ color: T.teal }} />
@@ -100,17 +110,32 @@ export default function JobInfoDialog({ job, open, onClose }) {
             <Typography variant="caption" color="text.secondary" noWrap>{live.fileName || live.jobId}</Typography>
           </Box>
         </Stack>
-        <IconButton aria-label="Close job details" onClick={onClose} sx={{ position: 'absolute', right: 10, top: 10 }}>
+        <IconButton aria-label="Close job details" onClick={onClose}
+          sx={{ position: 'absolute', right: 10, top: 10, '&:hover': { bgcolor: S.cardHover } }}>
           <CloseRounded />
         </IconButton>
       </DialogTitle>
-      <DialogContent sx={{ p: { xs: 1.25, sm: 2 }, bgcolor: S.card }}>
+      <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Job details sections"
+        sx={{ flexShrink: 0, '& .MuiTab-root.Mui-selected': { color: 'text.primary' } }}>
+        <Tab id="job-overview-tab" aria-controls="job-overview-panel" value="overview" icon={<InfoOutlined />} iconPosition="start" label="Overview" />
+        <Tab id="job-logs-tab" aria-controls="job-logs-panel" value="logs" icon={<ArticleOutlined />} iconPosition="start" label="Logs" />
+      </Tabs>
+      {tab === 'logs' ? (
+        <Box role="tabpanel" id="job-logs-panel" aria-labelledby="job-logs-tab" sx={{ flex: 1, minHeight: 0 }}>
+          <LogViewerDrawer jobId={job?.jobId} open={open} embedded />
+        </Box>
+      ) : <DialogContent role="tabpanel" id="job-overview-panel" aria-labelledby="job-overview-tab" sx={{ p: { xs: 1.25, sm: 2 }, bgcolor: S.card }}>
+        {error && <Alert severity="error" action={<Button color="inherit" onClick={() => refetch()}>Retry</Button>}>
+          {error?.response?.data?.message || error.message || 'Failed to load job details'}
+        </Alert>}
         {isLoading && !data ? (
-          <Stack alignItems="center" py={6} spacing={1.5}><CircularProgress size={28} /><Typography variant="caption">Loading job details</Typography></Stack>
+          <Stack alignItems="center" py={6} spacing={1.5}><CircularProgress aria-label="Loading job details" size={28} /><Typography variant="caption">Loading job details</Typography></Stack>
         ) : (
           <Stack spacing={1.25}>
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-              <Chip size="small" color={paused ? 'warning' : 'primary'} label={paused ? 'Paused' : live.status} />
+              <Chip size="small" color={paused ? 'warning' : ['SUCCESS', 'COMPLETED'].includes(live.status)
+                ? 'success' : live.status === 'FAILED' ? 'error' : 'default'}
+                label={paused ? 'Paused' : ['SUCCESS', 'COMPLETED'].includes(live.status) ? 'Completed' : live.status} />
               <Chip size="small" variant="outlined" label={live.step || 'Waiting'} />
               {data?.queuePosition != null && <Chip size="small" variant="outlined" label={data.queuePosition === 0 ? 'Downloading slot' : `Queue position ${data.queuePosition}`} />}
               {live.recordId && <Chip size="small" variant="outlined" label={`${live.recordName || 'Record'} #${live.recordId}`} />}
@@ -121,33 +146,34 @@ export default function JobInfoDialog({ job, open, onClose }) {
                 <Typography variant="caption" fontWeight={750}>{paused ? 'Progress retained' : 'Overall progress'}</Typography>
                 <Typography variant="body2" fontWeight={850} sx={{ fontVariantNumeric: 'tabular-nums' }}>{percent.toFixed(1)}%</Typography>
               </Stack>
-              <LinearProgress value={percent} variant="determinate" color={paused ? 'warning' : 'primary'} sx={{ height: 7, borderRadius: 999 }} />
+              <LinearProgress aria-label="Overall job progress" value={percent} variant="determinate" color={paused ? 'warning' : 'primary'} sx={{ height: 7, borderRadius: 999 }} />
               <Stack direction="row" spacing={1} flexWrap="wrap" mt={0.9} useFlexGap>
-                <Chip size="small" icon={<SpeedRounded />} label={paused ? 'Speed paused' : valueLabel(formatSpeed(progress.speed))} />
-                <Chip size="small" icon={<HourglassBottomRounded />} label={paused ? 'ETA paused' : `ETA ${valueLabel(formatEta(progress.eta))}`} />
-                <Chip size="small" label={`${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}`} />
+                {isDownloading && <Chip size="small" icon={<SpeedRounded />} label={paused ? 'Speed paused' : formatSpeed(transfer.speed) || 'Speed unavailable'} />}
+                {isDownloading && <Chip size="small" icon={<HourglassBottomRounded />} label={paused ? 'ETA paused' : `ETA ${formatEta(transfer.eta) || 'unavailable'}`} />}
+                <Chip size="small" label={`Transferred ${formatBytes(transfer.downloaded, 'Unknown')} / ${formatSize(transfer.total, 'Unknown')}`} />
+                {terminal && <Chip size="small" label={['SUCCESS', 'COMPLETED'].includes(live.status) ? 'Transfer finished' : 'Transfer stopped'} />}
               </Stack>
             </Box>
 
             {live.failReason && <Alert severity="error">{live.failReason}</Alert>}
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25 }}>
               <DetailCard icon={MovieRounded} title="Source and mapping" T={T} S={S}>
-                <Fact label="File">{live.fileName || params.fileName}</Fact>
+                <Fact label="File">{live.fileName || params.fileName || (terminal ? 'Unavailable' : 'Awaiting source filename')}</Fact>
                 <Fact label="Source">{live.sourceType || 'Unknown'}</Fact>
                 <Fact label="Host / origin">{sourceName}</Fact>
                 <Fact label="Record">{params.record?.name || live.recordName || params.recordId}</Fact>
-                <Fact label="Season / episode">{params.season != null ? `S${params.season} E${params.episode ?? 'Not set'}` : null}</Fact>
+                <Fact label="Season / episode">{params.season != null ? `S${params.season} E${params.episode ?? 'Not specified'}` : 'Not applicable'}</Fact>
                 <Fact label="Destination">{params.folderName || 'Default library folder'}</Fact>
-                <Fact label="Server path">{params.localFilePath}</Fact>
-                <Fact label="Expected size">{formatBytes(params.expectedSize)}</Fact>
+                <Fact label="Server path">{params.localFilePath || (live.sourceType === 'LOCAL' ? 'Unavailable' : 'Not applicable (remote source)')}</Fact>
+                <Fact label="Expected size">{formatSize(params.expectedSize, 'Not specified')}</Fact>
               </DetailCard>
 
               <DetailCard icon={SettingsRounded} title="Configuration" T={T} S={S}>
-                <Fact label="Quality">{params.videoQuality || params.videoITag}</Fact>
-                <Fact label="Audio">{params.audioITag || (params.onlyAudio ? 'Audio only' : 'Default selection')}</Fact>
+                <Fact label="Quality">{isYoutube ? params.videoQuality || params.videoITag || 'Best available' : 'Original source quality'}</Fact>
+                <Fact label="Audio">{isYoutube ? params.audioITag || (params.onlyAudio ? 'Audio only' : 'Default selection') : 'Original source audio'}</Fact>
                 <Fact label="Extract archive">{valueLabel(params.extract)}</Fact>
                 <Fact label="Custom rename">{valueLabel(params.rename)}</Fact>
-                <Fact label="Authenticated">{valueLabel(params.urlProtected)}</Fact>
+                <Fact label="Authenticated">{valueLabel(data?.persisted && data.persisted.urlProtected == null && terminal ? null : params.urlProtected)}</Fact>
                 <Fact label="Duplicate override">{valueLabel(params.allowDuplicate)}</Fact>
                 <Fact label="Track review">{valueLabel(params.reviewTracks)}</Fact>
                 <Fact label="Playlist items">{params.playlistItemCount || 'Single item'}</Fact>
@@ -159,17 +185,20 @@ export default function JobInfoDialog({ job, open, onClose }) {
                 <Fact label="Paused total">{formatDurationMs(live.pausedMs)}</Fact>
                 <Fact label="Paused now">{paused ? formatDurationMs(live.pausedForMs) : 'No'}</Fact>
                 <Fact label="Started">{live.startTime ? new Date(live.startTime).toLocaleString() : null}</Fact>
+                <Fact label="Finished">{live.completedAt ? new Date(live.completedAt).toLocaleString() : terminal ? 'Unavailable' : 'In progress'}</Fact>
               </DetailCard>
 
               <DetailCard icon={LinkRounded} title="Identifiers" T={T} S={S}>
                 <Fact label="Job ID">{live.jobId}</Fact>
-                <Fact label="Aria2 GID">{data?.gid}</Fact>
+                <Fact label="Aria2 GID">{data?.gid || (isYoutube || live.sourceType === 'LOCAL' ? 'Not applicable' : terminal ? 'Unavailable' : 'Awaiting assignment')}</Fact>
                 <Fact label="Queue position">{data?.queuePosition ?? 'Not queued'}</Fact>
                 <Fact label="Aria2 status">{data?.queue?.aria2Online ? 'Online' : 'Unavailable'}</Fact>
                 <Divider sx={{ my: 0.75 }} />
                 <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  <Chip clickable size="small" icon={<ContentCopyRounded />} label="Copy job ID" onClick={() => copy('Job ID', live.jobId)} />
-                  {params.uri && <Chip clickable size="small" icon={<ContentCopyRounded />} label="Copy source URL" onClick={() => copy('Source URL', params.uri)} />}
+                  <Button size="small" color="inherit" sx={{ '&:hover': { bgcolor: S.cardHover } }} startIcon={<ContentCopyRounded />}
+                    disabled={!live.jobId} onClick={() => copy('Job ID', live.jobId)}>Copy job ID</Button>
+                  {params.uri && <Button size="small" color="inherit" sx={{ '&:hover': { bgcolor: S.cardHover } }} startIcon={<ContentCopyRounded />}
+                    onClick={() => copy('Source URL', params.uri)}>Copy source URL</Button>}
                 </Stack>
               </DetailCard>
             </Box>
@@ -180,11 +209,13 @@ export default function JobInfoDialog({ job, open, onClose }) {
                   {files.map(file => (
                     <Box key={file.index} sx={{ borderRadius: 2, border: `1px solid ${S.border}`, p: 1 }}>
                       <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between">
-                        <Typography variant="caption" fontWeight={750} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{file.index}. {file.name}</Typography>
+                        <Typography variant="caption" fontWeight={750} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                          {file.index}. {files.length === 1 && file.status === 'done' && live.fileName ? live.fileName : file.name}
+                        </Typography>
                         <Chip size="small" color={file.status === 'failed' ? 'error' : file.status === 'done' ? 'success' : 'default'} label={file.status} />
                       </Stack>
                       <Typography variant="caption" color="text.secondary" display="block" mt={0.4}>
-                        {file.subStep || 'Pending'} · FFmpeg {Math.round(file.ffmpegPercent || 0)}% · MediaInfo {Math.round(file.mediaInfoPercent || 0)}%
+                        {file.subStep || (file.status === 'done' ? 'Completed' : file.status === 'failed' ? 'Failed' : 'Pending')} · FFmpeg {Math.round(file.ffmpegPercent || 0)}% · MediaInfo {Math.round(file.mediaInfoPercent || 0)}%
                       </Typography>
                     </Box>
                   ))}
@@ -212,7 +243,7 @@ export default function JobInfoDialog({ job, open, onClose }) {
             )}
           </Stack>
         )}
-      </DialogContent>
+      </DialogContent>}
     </SheetDialog>
   );
 }

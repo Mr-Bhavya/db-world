@@ -232,15 +232,7 @@ fun SpeedSheet(speeds: List<Float>, current: Float, onSelect: (Float) -> Unit, o
     }
 }
 
-/** Rows the sheet already prints live from ExoPlayer — the decoder is the authority on these. */
-private val LIVE_VIDEO_ROWS = setOf("Resolution", "Codec", "Frame rate")
-
-/**
- * Read-only media details as TWO independently-scrolling columns (like the Audio & Subtitles
- * sheet): Video and File on the LEFT; Audio, Subtitles, and Playback on the RIGHT, split by a
- * vertical divider. Multiple audio/subtitle tracks each render name + detail; empty subtitles
- * show "None". The rows ExoPlayer can't report are pushed from JS as videoSpecs/fileSpecs.
- */
+/** Read-only media details with live playback values and the current file's metadata. */
 @Composable
 fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
     val visible = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -252,7 +244,7 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth(0.66f).widthIn(max = 820.dp)
+                Modifier.fillMaxWidth(0.9f).widthIn(max = 640.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(PlayerTheme.SheetBg)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -275,42 +267,44 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
                             modifier = Modifier.size(20.dp))
                     }
                 }
-                Row(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                         SheetSection("Video")
-                        InfoLine("Resolution", if (state.videoWidth > 0) "${state.videoWidth} × ${state.videoHeight}" else "—")
-                        InfoLine("Codec", state.videoCodec.ifEmpty { "—" })
-                        InfoLine("Dynamic range", state.dynamicRange.ifEmpty { "—" })
-                        InfoLine("Frame rate", fpsText(state.frameRate))
-                        // Everything the decoder can't tell us — profile, bit depth, colour,
-                        // bitrate, HDR format — comes pre-formatted from the API MediaInfo.
-                        state.videoSpecs
-                            .filter { it.name !in LIVE_VIDEO_ROWS }
-                            .forEach { InfoLine(it.name, it.detail) }
+                        val liveRows = buildMap {
+                            if (state.videoWidth > 0 && state.videoHeight > 0) put("Resolution", "${state.videoWidth} × ${state.videoHeight}")
+                            if (state.videoCodec.isNotBlank()) put("Codec", state.videoCodec)
+                            if (state.frameRate > 0f) put("Frame rate", fpsText(state.frameRate))
+                        }
+                        state.videoSpecs.forEach { InfoLine(it.name, it.detail) }
+                        liveRows.filterKeys { key -> state.videoSpecs.none { it.name == key } }
+                            .forEach { (name, value) -> InfoLine(name, value) }
+                        if (state.dynamicRange.isNotBlank() && state.dynamicRange != "—") {
+                            InfoLine("Dynamic range", state.dynamicRange)
+                        }
                         if (state.fileSpecs.isNotEmpty()) {
                             InfoDivider()
                             SheetSection("File")
                             state.fileSpecs.forEach { InfoLine(it.name, it.detail) }
                         }
+                        if (state.sourceSpecs.isNotEmpty()) {
+                            InfoDivider()
+                            SheetSection("Source")
+                            state.sourceSpecs.forEach { InfoLine(it.name, it.detail) }
+                        }
                         InfoDivider()
-                        SheetSection("Playback")
-                        InfoLine("Speed", "${if (state.speed % 1f == 0f) state.speed.toInt().toString() else state.speed.toString()}×")
-                        InfoLine("Decoder", when (state.decoderMode) { 1 -> "Hardware"; 2 -> "Software (FFmpeg)"; else -> "Auto (HW → SW)" })
-                    }
-                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Color(0x1FFFFFFF)))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         SheetSection("Audio")
                         when {
                             state.audioInfo.isNotEmpty() -> state.audioInfo.forEach { a -> InfoTrack(a.name, a.detail) }
-                            state.audioTracks.isNotEmpty() -> state.audioTracks.forEach { t -> InfoTrack(t.label, "") }
+                            state.audioTracks.isNotEmpty() -> state.audioTracks.forEach { t -> InfoTrack(t.label, t.detail) }
                             else -> InfoTrack("None", "")
                         }
                         InfoDivider()
                         SheetSection("Subtitles")
                         if (state.subtitleTracks.isEmpty()) InfoTrack("None", "")
-                        else state.subtitleTracks.forEach { t -> InfoTrack(t.label, "") }
-                    }
+                        else state.subtitleTracks.forEach { t -> InfoTrack(t.label, t.detail) }
+                        InfoDivider()
+                        SheetSection("Playback")
+                        InfoLine("Speed", "${if (state.speed % 1f == 0f) state.speed.toInt().toString() else state.speed.toString()}×")
+                        InfoLine("Decoder", when (state.decoderMode) { 1 -> "Hardware"; 2 -> "Software (FFmpeg)"; else -> "Auto (HW → SW)" })
                 }
             }
         }
@@ -333,7 +327,7 @@ private fun InfoLine(label: String, value: String) {
         Text(label, color = PlayerTheme.TextMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
         if (value.isNotEmpty()) {
             Text(value, color = PlayerTheme.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.End, modifier = Modifier.padding(start = 8.dp))
+                textAlign = TextAlign.End, modifier = Modifier.weight(2f).padding(start = 8.dp))
         }
     }
 }
@@ -342,8 +336,7 @@ private fun InfoLine(label: String, value: String) {
 @Composable
 private fun InfoTrack(name: String, detail: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp)) {
-        Text(name, color = PlayerTheme.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, color = PlayerTheme.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (detail.isNotEmpty()) {
             Text(detail, color = PlayerTheme.TextMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
         }

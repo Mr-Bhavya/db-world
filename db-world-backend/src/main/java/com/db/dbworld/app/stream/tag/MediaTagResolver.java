@@ -32,6 +32,12 @@ public final class MediaTagResolver {
             "(?i)(?:^|[ ._\\[(])(?:VIDEO|V)[ ._:\\-]+(REMUX|BDREMUX|BDRIP|BLURIP|BLUERIP|BLU-RIP|BLURAY|BLUERAY|BLU-RAY|WEB-DL|WEBDL|WEBRIP|WEB-RIP|HDTV|DVD|CAM|TC|TS|WORKPRINT)(?:$|[ ._\\])])");
     private static final Pattern AUDIO_SOURCE_PATTERN = Pattern.compile(
             "(?i)(?:^|[ ._\\[(])(?:AUDIO|A)[ ._:\\-]+(REMUX|BDREMUX|BDRIP|BLURIP|BLUERIP|BLU-RIP|BLURAY|BLUERAY|BLU-RAY|WEB-DL|WEBDL|WEBRIP|WEB-RIP|HDTV|DVD|CAM|TC|TS|WORKPRINT)(?:$|[ ._\\])])");
+    private static final String PROVIDER_TOKENS =
+            "AMZN|AMAZON|PRIME|IT|ITUNES|DSNP|DISNEY|JHS|HOTSTAR|NETFLIX|NF|ATVP|APPLETV|HBO|HULU|PEACOCK|PARAMOUNT|SONYLIV|SNLV|ZEE5|VOOT|MXPLAYER";
+    private static final Pattern VIDEO_PROVIDER = Pattern.compile(
+            "(?i)(?:^|[ ._\\[(])(" + PROVIDER_TOKENS + ")[ ._\\-]+(WEB-DL|WEBDL|WEBRIP|WEB-RIP)(?=$|[ ._\\-\\])])");
+    private static final Pattern AUDIO_PROVIDER = Pattern.compile(
+            "(?i)(?:^|[ ._\\-])(" + PROVIDER_TOKENS + ")(?=$|[ ._\\-])");
 
     private MediaTagResolver() {}
 
@@ -364,6 +370,7 @@ public final class MediaTagResolver {
         if (matchesToken(upper, "TC")) types.add("TC");
         if (matchesToken(upper, "TS")) types.add("TS");
         if (matchesToken(upper, "WORKPRINT")) types.add("WORKPRINT");
+        if (matchesAny(upper, "DCPRIP", "DCP-RIP")) types.add("DCPRip");
         return List.copyOf(types);
     }
 
@@ -425,7 +432,8 @@ public final class MediaTagResolver {
     }
 
     private static boolean matchesToken(String text, String token) {
-        return text.matches(".*(^|[ ._\\-\\[\\]])" + Pattern.quote(token) + "($|[ ._\\-\\[\\]]).*");
+        return Pattern.compile("(?:^|[\\s._\\-\\[\\]()])" + Pattern.quote(token)
+                + "(?=$|[\\s._\\-\\[\\]()])").matcher(text).find();
     }
 
     private static boolean matchesAny(String text, String... tokens) {
@@ -496,6 +504,20 @@ public final class MediaTagResolver {
         }
         boolean ambiguous = (videoSource == null && detectedTypes.size() > 1)
                 || (!audioSources.isEmpty() && audioSources.stream().anyMatch(s -> s.source() == null));
+        String videoPart = filename == null ? "" : filename.split("\\[", 2)[0];
+        Matcher videoProvider = VIDEO_PROVIDER.matcher(videoPart);
+        List<String> videoPlatforms = List.of();
+        if (videoProvider.find()) {
+            String provider = videoProvider.group(1).toUpperCase(Locale.ROOT);
+            String prefix = videoPart.substring(0, videoProvider.start(1));
+            boolean audioMarker = Pattern.compile("(?i)(?:^|[ ._])(?:AUDIO|A)\\d*[ ._:\\-]+$").matcher(prefix).find();
+            boolean hasResolution = Pattern.compile("(?i)(?:^|[ ._])(?:\\d{3,4}p|4k|uhd)(?=$|[ ._])")
+                    .matcher(prefix).find();
+            if (!audioMarker && Objects.equals(videoSource, normalizeSourceType(videoProvider.group(2)))
+                    && (!provider.equals("IT") || hasResolution)) {
+                videoPlatforms = List.of(provider);
+            }
+        }
         return new MediaTechnicalInfo(
                 filename,
                 videoSource,
@@ -504,7 +526,45 @@ public final class MediaTagResolver {
                 platforms,
                 featureTags,
                 resolveReleaseGroup(filename),
-                ambiguous);
+                ambiguous, null, videoPlatforms);
+    }
+
+    public static MediaTechnicalInfo withLanguageAudioProviders(MediaTechnicalInfo info, List<String> languages) {
+        if (info.originalFileName() == null || languages == null || languages.isEmpty()) return info;
+        List<MediaTechnicalInfo.AudioSource> sources = new ArrayList<>(
+                info.audioSources() == null ? List.of() : info.audioSources());
+        Map<Integer, Set<String>> candidates = new LinkedHashMap<>();
+        Matcher groups = Pattern.compile("\\[([^\\[\\]]+)\\]").matcher(info.originalFileName());
+        while (groups.find()) {
+            for (String part : groups.group(1).split("\\+")) {
+                String[] words = part.trim().split("[ ._]+", 2);
+                if (words.length < 2) continue;
+                Matcher provider = AUDIO_PROVIDER.matcher(words[1]);
+                List<Integer> matches = new ArrayList<>();
+                for (int i = 0; i < languages.size(); i++) {
+                    String language = languages.get(i);
+                    if (language != null && !language.isBlank()
+                            && (language.equalsIgnoreCase(words[0])
+                            || Locale.of(language).getDisplayLanguage(Locale.ENGLISH).equalsIgnoreCase(words[0]))) {
+                        matches.add(i + 1);
+                    }
+                }
+                if (matches.size() != 1) continue;
+                int track = matches.getFirst();
+                while (provider.find()) {
+                    candidates.computeIfAbsent(track, ignored -> new LinkedHashSet<>())
+                            .add(provider.group(1).toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        candidates.forEach((track, providers) -> {
+            if (providers.size() == 1 && sources.stream().noneMatch(source -> source.track() == track)) {
+                sources.add(new MediaTechnicalInfo.AudioSource(track, null, List.copyOf(providers)));
+            }
+        });
+        return new MediaTechnicalInfo(info.originalFileName(), info.videoSource(), sources, info.detectedSources(),
+                info.platforms(), info.presentationTags(), info.releaseGroup(), info.ambiguous(),
+                info.sourceFile(), info.videoPlatforms());
     }
 
     private static String normalizeProvider(String provider) {

@@ -1,6 +1,8 @@
 package com.db.dbworld.app.media.ingestion.tracking.impl;
 
 import com.db.dbworld.app.media.ingestion.tracking.MirrorStatus;
+import com.db.dbworld.app.media.ingestion.tracking.ProgressSnapshot;
+import com.db.dbworld.app.media.ingestion.pipeline.PipelineStepType;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -8,6 +10,26 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class InMemoryTrackingServiceTest {
+
+    @Test
+    void retainsDownloadBytesAcrossProcessingAndCompletion() {
+        InMemoryTrackingService service = new InMemoryTrackingService();
+        service.updateStep("job", PipelineStepType.DOWNLOAD);
+        service.updateJobMeta("job", "HTTP", null, "https://example.org/movie", 1L, "Movie");
+        service.updateFileName("job", "movie.mkv");
+        service.updateProgress("job", ProgressSnapshot.downloading(4_000_000, 4_000_000, 1024, 0));
+        service.updateStep("job", PipelineStepType.FFMPEG);
+        service.updateProgress("job", new ProgressSnapshot(3000, 3000, 0, 0, "processing"));
+        service.complete("job");
+
+        Map<String, Object> summary = castSummary(service.getAll().get("job"));
+        assertThat(castSummary(summary.get("transfer"))).containsEntry("downloaded", 4_000_000L)
+                .containsEntry("total", 4_000_000L);
+        assertThat(castSummary(summary.get("progress"))).containsEntry("downloaded", 3000L);
+        assertThat(summary.get("completedAt")).isNotNull();
+        assertThat(summary).containsEntry("fileName", "movie.mkv").containsEntry("recordName", "Movie")
+                .containsEntry("uri", "https://example.org/movie");
+    }
 
     @Test
     void pausesActiveElapsedAndReportsPausedDuration() throws Exception {

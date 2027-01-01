@@ -40,7 +40,7 @@ const Transition = React.forwardRef(function Transition(props, ref) {
 // Main component
 // ─────────────────────────────────────────────────────────────────────────────
 
-function LogViewerDrawerComponent({ jobId, open, onClose }) {
+function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
   const T = useT();
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -65,7 +65,9 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
 
     try {
       const res = await getJobReport(jobId);
-      setHtml(typeof res?.data === 'string' ? res.data : '');
+      const report = typeof res === 'string' ? res : res?.data;
+      if (typeof report !== 'string') throw new Error('Invalid job report response');
+      setHtml(report);
     } catch (e) {
       setError(e?.response?.data?.message ?? 'Failed to load report');
       setHtml('');
@@ -101,34 +103,8 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
   // otherwise the fullScreen prop has no visible effect.
   const full = isMobile || maximized;
 
-  return (
-    <SheetDialog
-      open={open}
-      onClose={onClose}
-      fullScreen={full}
-      fullWidth
-      maxWidth="xl"
-      asSheet={false}
-      TransitionComponent={Transition}
-      PaperProps={{
-        sx: {
-          width: full ? '100%' : { xs: '100%', sm: '92vw', lg: '88vw' },
-          maxWidth: full ? '100%' : { xs: '100%', sm: 1100, xl: 1360 },
-          height: full ? '100%' : { xs: '100%', sm: '88vh' },
-          m: full ? 0 : undefined,
-          borderRadius: full ? 0 : { xs: 0, sm: 4 },
-          overflow: 'hidden',
-          background:
-            theme.palette.mode === 'dark'
-              ? 'linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(255,255,255,0.01) 100%)'
-              : 'linear-gradient(180deg, rgba(255,255,255,0.98) 0%, rgba(248,250,252,0.96) 100%)',
-          boxShadow:
-            theme.palette.mode === 'dark'
-              ? '0 18px 50px rgba(0,0,0,0.45)'
-              : '0 18px 50px rgba(15,23,42,0.16)',
-        },
-      }}
-    >
+  const content = (
+    <>
       {/* Header */}
       <DialogTitle
         sx={{
@@ -163,7 +139,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
 
             <Box minWidth={0}>
               <Typography variant="subtitle1" fontWeight={800} noWrap>
-                Job Logs
+                Job logs
               </Typography>
               <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
                 {jobId ? `Report · ${jobId.slice(0, 8)}…` : 'HTML execution report'}
@@ -174,7 +150,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
           {/* Uniform action buttons — kept as one right-aligned, non-wrapping row so
               they always line up (no mixed-height chips). */}
           <Stack direction="row" spacing={0.25} alignItems="center" flexShrink={0}>
-            {!isMobile ? (
+            {!embedded && !isMobile ? (
               <Tooltip title={maximized ? 'Restore size' : 'Maximize'}>
                 <IconButton size="small" onClick={() => setMaximized((m) => !m)}>
                   {maximized ? <CloseFullscreen fontSize="small" /> : <OpenInFull fontSize="small" />}
@@ -184,7 +160,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
 
             <Tooltip title="Refresh">
               <span>
-                <IconButton size="small" onClick={fetchReport} disabled={loading}>
+                <IconButton aria-label="Refresh job logs" size="small" onClick={fetchReport} disabled={loading}>
                   {loading ? <CircularProgress size={16} /> : <Refresh fontSize="small" />}
                 </IconButton>
               </span>
@@ -192,17 +168,17 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
 
             <Tooltip title="Download HTML report">
               <span>
-                <IconButton size="small" onClick={downloadHtml} disabled={!html}>
+                <IconButton aria-label="Download HTML report" size="small" onClick={downloadHtml} disabled={!html}>
                   <Download fontSize="small" />
                 </IconButton>
               </span>
             </Tooltip>
 
-            <Tooltip title="Close">
+            {!embedded && <Tooltip title="Close">
               <IconButton size="small" onClick={onClose}>
                 <Close fontSize="small" />
               </IconButton>
-            </Tooltip>
+            </Tooltip>}
           </Stack>
         </Stack>
       </DialogTitle>
@@ -220,9 +196,9 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
         {loading ? (
           <Box sx={{ flex: 1, display: 'grid', placeItems: 'center', minHeight: 280 }}>
             <Stack spacing={1.25} alignItems="center">
-              <CircularProgress />
+              <CircularProgress aria-label="Loading job report" />
               <Typography variant="body2" fontWeight={700}>
-                Loading report…
+                Loading report...
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 Fetching the latest HTML job output.
@@ -240,9 +216,9 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
                 <Button variant="outlined" size="small" onClick={fetchReport}>
                   Retry
                 </Button>
-                <Button variant="text" size="small" onClick={onClose}>
+                {!embedded && <Button variant="text" size="small" onClick={onClose}>
                   Close
-                </Button>
+                </Button>}
               </Stack>
             </Stack>
           </Box>
@@ -302,6 +278,23 @@ function LogViewerDrawerComponent({ jobId, open, onClose }) {
           </Box>
         )}
       </DialogContent>
+    </>
+  );
+
+  return embedded ? (
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>{content}</Box>
+  ) : (
+    <SheetDialog open={open} onClose={onClose} fullScreen={full} fullWidth maxWidth="xl"
+      asSheet={false} TransitionComponent={Transition}
+      PaperProps={{ sx: {
+        width: full ? '100%' : { xs: '100%', sm: '92vw', lg: '88vw' },
+        maxWidth: full ? '100%' : { xs: '100%', sm: 1100, xl: 1360 },
+        height: full ? '100%' : { xs: '100%', sm: '88vh' },
+        m: full ? 0 : undefined,
+        borderRadius: full ? 0 : { xs: 0, sm: 4 },
+        overflow: 'hidden', bgcolor: 'background.paper',
+      } }}>
+      {content}
     </SheetDialog>
   );
 }

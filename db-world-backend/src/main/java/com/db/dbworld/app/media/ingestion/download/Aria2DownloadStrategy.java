@@ -219,6 +219,8 @@ public class Aria2DownloadStrategy implements DownloadStrategy {
             throws InterruptedException {
         String jobId = ctx.getJobId();
         int consecutiveErrors = 0;
+        boolean fileNameResolved = false;
+        Set<String> nameKeys = Aria2StatusKeys.merge(Aria2StatusKeys.POLL_KEYS, Set.of(Aria2StatusKeys.FILES));
 
         while (true) {
 
@@ -247,7 +249,8 @@ public class Aria2DownloadStrategy implements DownloadStrategy {
                     return DownloadResult.failure(jobId, "Missing active GID");
                 }
 
-                Aria2StatusParam status = aria2RpcService.tellStatus(activeGid, Aria2StatusKeys.POLL_KEYS);
+                Aria2StatusParam status = aria2RpcService.tellStatus(activeGid,
+                        fileNameResolved ? Aria2StatusKeys.POLL_KEYS : nameKeys);
 
                 if (status == null) {
                     ctx.logError("ARIA2", "Null status for GID: " + activeGid);
@@ -255,6 +258,21 @@ public class Aria2DownloadStrategy implements DownloadStrategy {
                 }
 
                 consecutiveErrors = 0;
+                if (!fileNameResolved && status.getFiles() != null && !status.getFiles().isEmpty()) {
+                    if (status.getFiles().size() > 1) {
+                        fileNameResolved = true;
+                    } else {
+                        Aria2File file = status.getFiles().getFirst();
+                        String path = file != null ? file.getPath() : null;
+                        if (path != null && !path.isBlank() && !path.startsWith("[METADATA]")) {
+                            String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+                            if (!name.isBlank()) {
+                                trackingService.updateFileName(jobId, name);
+                                fileNameResolved = true;
+                            }
+                        }
+                    }
+                }
 
                 updateProgress(ctx, status);
 

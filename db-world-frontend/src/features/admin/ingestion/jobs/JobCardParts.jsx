@@ -60,19 +60,21 @@ export function ProgressInfo({ left, right }) {
 }
 
 // Downloaded / Total / Speed / ETA grid — the same at-a-glance readout as the Download Center card.
-export function TransferStats({ downloaded, total, speed, eta, isSmDown, paused = false }) {
+export function TransferStats({ downloaded, total, speed, eta, isSmDown, paused = false, transferOnly = false }) {
   const T = useT();
   const cells = [
     ['Downloaded', fmtBytes(downloaded)],
-    ['Total', Number(total) > 0 ? fmtBytes(total) : '—'],
-    ['Speed', paused ? 'Paused' : (speed || '—')],
-    ['ETA', paused ? 'Paused' : (eta || '—')],
+    ['Total', Number(total) > 0 ? fmtBytes(total) : 'Unknown'],
+    ...(!transferOnly ? [
+      ['Speed', paused ? 'Paused' : (speed || 'Unavailable')],
+      ['ETA', paused ? 'Paused' : (eta || 'Unavailable')],
+    ] : []),
   ];
   return (
     <Box
       sx={{
         display: 'grid',
-        gridTemplateColumns: isSmDown ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
+        gridTemplateColumns: isSmDown || transferOnly ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
         gap: 0.6,
         mt: 0.75,
       }}

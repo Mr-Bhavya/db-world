@@ -55,10 +55,13 @@ public interface ImageMapper extends BaseMapper<ImageDto, ImageEntity> {
        ENTITY → DTO
      ===================================================== */
 
+    @Mapping(target = "imageType", constant = "Backdrop")
     BackdropImageDto toDto(BackdropImageEntity entity);
 
+    @Mapping(target = "imageType", constant = "Poster")
     PosterImageDto toDto(PosterImageEntity entity);
 
+    @Mapping(target = "imageType", constant = "Logo")
     LogoImageDto toDto(LogoImageEntity entity);
 
     @Override

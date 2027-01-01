@@ -172,6 +172,8 @@ public class DefaultIngestionPipeline implements IngestionPipeline {
                 DownloadResult localResult = DownloadResult.success(
                         jobId, localFile, localFile.getFileName().toString(), Files.size(localFile));
                 ctx.setDownload(localResult);
+                trackingService.updateProgress(jobId, ProgressSnapshot.downloading(
+                        localResult.getSize(), localResult.getSize(), 0, 0));
 
                 trackingService.updateJobMeta(jobId, "LOCAL",
                         localFile.getFileName().toString(), localFilePath,
@@ -225,6 +227,8 @@ public class DefaultIngestionPipeline implements IngestionPipeline {
             trackingService.updateJobMeta(jobId, ctx.getSource().getType(),
                     downloadResult.getFileName(), ctx.getRequest().getUri(),
                     ctx.getRequest().getRecordId(), recordName);
+            trackingService.updateProgress(jobId, ProgressSnapshot.downloading(
+                    downloadResult.getSize(), downloadResult.getSize(), 0, 0));
 
             ctx.log("DOWNLOAD", "Completed: " + downloadResult.getFileName());
 

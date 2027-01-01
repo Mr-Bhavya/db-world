@@ -55,7 +55,7 @@ export default function SheetDialog({
    * <p>Back is still handled, so opting out costs nothing but the geometry.
    */
   asSheet = true,
-  sx, slotProps, PaperProps,
+  sx, slotProps, PaperProps, contentSx,
   // Swallowed, not forwarded. Callers wrote it as "is this a phone", which is the question this
   // component now answers for itself -- and letting it through would put a dialog back to
   // covering the whole screen, which is the thing being fixed.
@@ -246,9 +246,9 @@ export default function SheetDialog({
       <Box
         ref={setContentNode}
         style={sizing}
-        sx={fullScreen
+        sx={[fullScreen
           ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-          : { flex: '0 0 auto' }}
+          : { flex: '0 0 auto' }, contentSx]}
       >
         {children}
       </Box>

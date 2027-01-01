@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mediaInfoOf, videoSpecs, fileSpecs, sourceOverview, techBadges, qualityLabel, variantDetail } from './mediaSpecs';
+import { mediaInfoOf, videoSpecs, fileSpecs, sourceOverview, sourceSpecs, audioSourceLabel, audioMetadataIndices, bridgeAudioInfo, techBadges, qualityLabel, variantDetail } from './mediaSpecs';
 
 /** A converted MediaInfo (what the record page reads for a file). */
 const info = {
@@ -49,12 +49,12 @@ describe('videoSpecs', () => {
 
 describe('fileSpecs', () => {
   it('describes the container', () => {
-    const rows = fileSpecs(info);
+    const rows = fileSpecs(info, { diagnostics: true });
     expect(row(rows, 'Container')).toBe('Matroska · Version 4');
     expect(row(rows, 'Size')).toBe('8.42 GB');
     expect(row(rows, 'Duration')).toBe('52m 0s');
     expect(row(rows, 'Encoder')).toBe('x265 3.5');
-    expect(row(rows, 'Fast start')).toBe('Yes');
+    expect(row(rows, 'Fast start')).toBeUndefined();
   });
 
   it('omits fast start when the file is not flagged', () => {
@@ -63,8 +63,26 @@ describe('fileSpecs', () => {
   });
 
   it('shows a trailing release group as file metadata', () => {
-    const rows = fileSpecs({ general: { ...info.general, fileName: 'Show.2160p.DS4K.IMAX-BunnyJMB.mkv' } });
+    const rows = fileSpecs({ general: { ...info.general, fileName: 'Show.2160p.DS4K.IMAX-BunnyJMB.mkv' } }, { diagnostics: true });
     expect(row(rows, 'Release group')).toBe('BunnyJMB');
+  });
+
+  it('keeps provenance out of viewer rows and limits fast start to an explicit container capability', () => {
+    expect(fileSpecs(info).map(([label]) => label)).not.toContain('Encoder');
+    expect(row(fileSpecs({ general: { format: 'MPEG-4', fastStart: true } }), 'Fast start')).toBe('Yes');
+  });
+
+  it('converts bitrates as bits rather than bytes and does not call Matroska fast-start', () => {
+    const converted = mediaInfoOf({
+      id: 'units', fileName: 'Movie.mkv',
+      tracks: [
+        { type: 'General', format: 'Matroska', overallBitRate: 7440000, rawMediaInfo: { IsStreamable: 'Yes' } },
+        { type: 'Audio', format: 'E-AC-3', bitRate: 192000 },
+      ],
+    });
+    expect(converted.general.overallBitrate).toBe('7.44 Mb/s');
+    expect(converted.audio[0].bitRate).toBe('192 kb/s');
+    expect(row(fileSpecs(converted), 'Fast start')).toBeUndefined();
   });
 
   it('structures video and audio sources separately', () => {
@@ -93,6 +111,62 @@ describe('fileSpecs', () => {
         { track: 2, source: 'BluRay', platforms: [] },
       ],
     });
+
+  });
+
+  it('keeps filename-derived provider-only audio separate from video source', () => {
+    const overview = sourceOverview({
+      general: { fileName: 'Movie.WEB-DL.mkv' },
+      technicalInfo: {
+        videoSource: 'WEB-DL', videoPlatforms: ['IT'],
+        audioSources: [{ track: 1, source: null, platforms: ['JHS'] }],
+      },
+      audio: [{ language: 'Hindi' }],
+    });
+    expect(overview.videoPlatforms).toEqual(['IT']);
+    expect(overview.audioSources[0]).toMatchObject({ source: null, platforms: ['JHS'] });
+    expect(sourceOverview({
+      general: { fileName: 'Movie.BluRay.WEB-DL.mkv' },
+      technicalInfo: { videoSource: null, ambiguous: true },
+      audio: [],
+    }).videoSource).toBeNull();
+  });
+});
+
+describe('player source details', () => {
+  const file = {
+    technicalInfo: {
+      videoSource: 'WEB-DL', videoPlatforms: ['IT'],
+      audioSources: [{ track: 1, platforms: ['JHS'] }],
+    },
+    audio: [
+      { language: 'Hindi', format: 'E-AC-3', channels: 6, bitRate: '192 kb/s', samplingRate: 48000 },
+      { language: 'English', format: 'AAC' },
+    ],
+  };
+
+  it('shares separate video and audio source information with the native bridge', () => {
+    expect(sourceSpecs(file)).toEqual([['Video source', 'IT · WEB-DL']]);
+    expect(audioSourceLabel(file, 0)).toBe('JHS');
+    expect(bridgeAudioInfo(file)).toEqual([
+      { name: 'Hindi', detail: 'E-AC3 · 5.1 · 192 kb/s · 48 kHz · JHS' },
+      { name: 'English', detail: 'AAC' },
+    ]);
+    expect(sourceSpecs(null)).toEqual([]);
+    expect(bridgeAudioInfo(null)).toEqual([]);
+  });
+
+  it('matches reordered runtime tracks only when their languages are unique', () => {
+    expect(audioMetadataIndices([{ language: 'en' }, { language: 'hi' }], file.audio)).toEqual([1, 0]);
+    expect(audioMetadataIndices([{ language: 'hi' }, { language: 'hi' }], file.audio)).toEqual([null, null]);
+    expect(audioMetadataIndices([{ language: 'hi' }], [file.audio[0], file.audio[0]])).toEqual([null]);
+    expect(audioMetadataIndices([{ language: 'unknown' }], [{ language: 'unknown' }])).toEqual([null]);
+  });
+
+  it('does not assign an ambiguous legacy audio source to the first of several tracks', () => {
+    const legacy = { general: { fileName: 'Movie.Video.BluRay.Audio.WEB-DL.ZEE5.mkv' }, audio: file.audio };
+    expect(audioSourceLabel(legacy, 0)).toBeNull();
+    expect(audioSourceLabel({ ...legacy, audio: [file.audio[0]] }, 0)).toBe('ZEE5 WEB-DL');
   });
 });
 

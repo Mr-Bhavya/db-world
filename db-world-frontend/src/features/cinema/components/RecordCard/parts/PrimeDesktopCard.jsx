@@ -1,5 +1,5 @@
 import React, { useState, useEffect, memo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Box, Typography, IconButton, Tooltip, Skeleton, Button } from '@mui/material';
 import {
   PlayArrow, Check,
@@ -29,6 +29,7 @@ const PrimeDesktopCard = ({
   const PORTRAIT = Math.round(PRIME_H * 9 / 16);
   const GAP = 6;
   const LANDSCAPE = Math.round(PRIME_H * 16 / 9) - GAP;
+  const reduceMotion = useReducedMotion();
 
   const portraitSrc = imgError ? null : tmdbImg(record.posterPath ?? record.backdropPath, 'w342');
   const landscapeSrc = tmdbImg(record.backdropPath ?? record.posterPath, 'w780');
@@ -98,12 +99,25 @@ const PrimeDesktopCard = ({
               borderRadius: 1, overflow: 'hidden', zIndex: 5, bgcolor: '#141414',
             }}
           >
-            {landscapeSrc && !lsError && (
-              <Box component="img" src={landscapeSrc} alt={record.title}
-                onLoad={() => setLsLoaded(true)} onError={() => setLsError(true)}
-                sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: lsLoaded ? 1 : 0, transition: 'opacity .25s' }} />
+            {portraitSrc && (
+              <Box component="img" src={portraitSrc} alt="" aria-hidden="true"
+                sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
             )}
-            <Box sx={{
+            {landscapeSrc && !lsError && (
+              <Box component={motion.img} src={landscapeSrc} alt={record.title}
+                onLoad={() => setLsLoaded(true)} onError={() => setLsError(true)}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: lsLoaded ? 1 : 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.25, delay: reduceMotion ? 0 : (lsLoaded ? DUR : 0) }}
+                sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            )}
+            <Box component={motion.div}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduceMotion ? 0 : 0.18, delay: reduceMotion ? 0 : 0.18 }}
+              sx={{
               position: 'absolute', bottom: 0, left: 0, right: 0,
               background: 'linear-gradient(to top, rgba(0,0,0,.98) 0%, rgba(0,0,0,.75) 42%, rgba(0,0,0,.2) 78%, transparent 100%)',
               p: 2, pt: 5,

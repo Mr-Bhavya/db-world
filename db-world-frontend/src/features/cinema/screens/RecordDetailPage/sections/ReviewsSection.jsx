@@ -22,13 +22,13 @@ import { formatDate } from '../helpers';
 function UserReviewCard({ review, T }) {
   const initials = (review.username ?? '?').slice(0, 2).toUpperCase();
   return (
-    <Paper sx={{ bgcolor: alpha(T.text, 0.035), border: `1px solid ${alpha(T.text, 0.075)}`, borderRadius: { xs: 2, md: 2.5 }, p: { xs: 1.75, md: 2.25 }, mb: 1.5, backgroundImage: "none" }}>
+    <Paper sx={{ minWidth: 0, bgcolor: alpha(T.text, 0.035), border: `1px solid ${alpha(T.text, 0.075)}`, borderRadius: { xs: 2, md: 2.5 }, p: { xs: 1.75, md: 2.25 }, mb: 1.5, backgroundImage: "none" }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.25 }}>
         <Avatar sx={{ width: 36, height: 36, bgcolor: alpha(T.teal, 0.3), fontSize: '0.8rem', fontWeight: 700, color: T.teal }}>
           {initials}
         </Avatar>
-        <Box sx={{ flex: 1 }}>
-          <Typography variant="body2" sx={{ color: T.text, fontWeight: 600 }}>{review.username}</Typography>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="body2" sx={{ color: T.text, fontWeight: 600, overflowWrap: 'anywhere' }}>{review.username}</Typography>
           {review.createdAt && <Typography variant="caption" sx={{ color: T.textFaint }}>{formatDate(review.createdAt)}</Typography>}
         </Box>
         {review.rating != null && (
@@ -40,7 +40,7 @@ function UserReviewCard({ review, T }) {
       </Box>
       {review.content && (
         <Typography variant="body2" sx={{
-          color: T.textMuted, lineHeight: 1.72,
+          color: T.textMuted, lineHeight: 1.72, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap',
           p: 1.5, borderRadius: 1.5,
           bgcolor: alpha(T.text, 0.025),
           border: `1px solid ${alpha(T.text, 0.07)}`,
@@ -58,13 +58,13 @@ function TmdbReviewCard({ review, T }) {
   const isLong = content.length > 400;
 
   return (
-    <Paper sx={{ bgcolor: alpha(T.text, 0.035), border: `1px solid ${alpha(T.text, 0.075)}`, borderRadius: { xs: 2, md: 2.5 }, p: { xs: 1.75, md: 2.25 }, mb: 1.5, backgroundImage: "none" }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.25 }}>
+    <Paper sx={{ minWidth: 0, bgcolor: alpha(T.text, 0.035), border: `1px solid ${alpha(T.text, 0.075)}`, borderRadius: { xs: 2, md: 2.5 }, p: { xs: 1.75, md: 2.25 }, mb: 1.5, backgroundImage: "none" }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, mb: 1.25 }}>
         <Avatar sx={{ width: 36, height: 36, bgcolor: alpha(T.text, 0.08), fontSize: '0.8rem', color: T.textMuted }}>
           {(review.author ?? '?').slice(0, 2).toUpperCase()}
         </Avatar>
-        <Box sx={{ flex: 1 }}>
-          <Typography variant="body2" sx={{ color: T.text, fontWeight: 600 }}>{review.author}</Typography>
+        <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Typography variant="body2" sx={{ color: T.text, fontWeight: 600, overflowWrap: 'anywhere' }}>{review.author}</Typography>
           {review.authorDetails?.username && review.authorDetails.username !== review.author && (
             <Typography variant="caption" sx={{ color: T.textFaint }}>@{review.authorDetails.username}</Typography>
           )}
@@ -79,7 +79,7 @@ function TmdbReviewCard({ review, T }) {
       <Typography
         variant="body2"
         sx={{
-          color: T.textMuted, lineHeight: 1.72,
+          color: T.textMuted, lineHeight: 1.72, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap',
           p: 1.5, borderRadius: 1.5,
           bgcolor: alpha(T.text, 0.025),
           border: `1px solid ${alpha(T.text, 0.07)}`,
@@ -89,7 +89,7 @@ function TmdbReviewCard({ review, T }) {
         {content}
       </Typography>
       {isLong && (
-        <Button size="small" onClick={() => setExpanded((v) => !v)} sx={{ color: T.teal, mt: 0.5, p: 0, minWidth: 0, textTransform: 'none', fontSize: '0.78rem' }}>
+        <Button size="small" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} sx={{ color: T.teal, mt: 0.5, minHeight: 44, px: 0, minWidth: 0, textTransform: 'none', fontSize: '0.78rem' }}>
           {expanded ? 'Show less' : 'Show more'}
         </Button>
       )}
@@ -200,7 +200,7 @@ export default function ReviewsSection({ record, recordId }) {
               </Tooltip>
             </Box>
           </Box>
-          {myReview.content && <Typography variant="body2" sx={{ color: T.textMuted, lineHeight: 1.7 }}>{myReview.content}</Typography>}
+          {myReview.content && <Typography variant="body2" sx={{ color: T.textMuted, lineHeight: 1.7, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{myReview.content}</Typography>}
         </Paper>
       ) : (
         <Paper sx={{ bgcolor: T.glass, border: `1px solid ${alpha(T.text, 0.1)}`, borderRadius: 2, p: 2, mb: 3 }}>
@@ -263,7 +263,7 @@ export default function ReviewsSection({ record, recordId }) {
           */}
           <Box sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr', xl: 'repeat(2, minmax(0, 1fr))' },
+            gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: 'repeat(2, minmax(0, 1fr))' },
             columnGap: 2,
             alignItems: 'start',
           }}>
@@ -278,7 +278,7 @@ export default function ReviewsSection({ record, recordId }) {
           <SectionHeading icon={PublicRounded} eyebrow="External perspectives">TMDB Reviews ({tmdbReviews.length})</SectionHeading>
           <Box sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr', xl: 'repeat(2, minmax(0, 1fr))' },
+            gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: 'repeat(2, minmax(0, 1fr))' },
             columnGap: 2,
             alignItems: 'start',
           }}>
