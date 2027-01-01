@@ -15,6 +15,7 @@ import com.db.dbworld.infrastructure.storage.MediaDiskGuards;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
@@ -23,6 +24,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -123,6 +126,50 @@ class MediaInfoServiceImplParseTest {
         service = new MediaInfoServiceImpl(
                 processExecutor, mediaFileRepository, recordRepository, eventPublisher,
                 new ObjectMapper(), properties, storyboardService, symlinkService, MediaDiskGuards.off());
+    }
+
+    @Test
+    void probesTemporaryIngestionSourceWithoutExposingItsPath(@TempDir Path directory) throws Exception {
+        Path source = Files.writeString(directory.resolve("source.mkv"), "media");
+        when(processExecutor.runMediaInfoCommand(source)).thenReturn(FULL_JSON);
+
+        MediaFileDto result = service.collectSourceMediaInfo(source);
+
+        assertThat(result.getFileName()).isEqualTo("source.mkv");
+        assertThat(result.getFilePath()).isNull();
+        assertThat(result.getFileSize()).isEqualTo(5L);
+        assertThat(result.getTracks()).extracting(TrackDto::getType)
+                .containsExactly("General", "Video", "Audio", "Audio", "Text");
+    }
+
+    @Test
+    void libraryProbePreservesPathRestrictionAndDoesNotMisreportItAsJson(@TempDir Path directory) {
+        when(properties.getStreamPath()).thenReturn(directory.resolve("streams"));
+        when(properties.getExternalVideosPath()).thenReturn(directory.resolve("external"));
+
+        assertThatThrownBy(() -> service.collectMediaInfo(directory.resolve("temp").resolve("source.mkv")))
+                .hasMessageContaining("File outside allowed directories")
+                .hasMessageNotContaining("JSON");
+    }
+
+    @Test
+    void libraryProbeKeepsRelativePath(@TempDir Path directory) throws Exception {
+        Path root = Files.createDirectory(directory.resolve("streams"));
+        Path source = Files.writeString(root.resolve("source.mkv"), "media");
+        when(properties.getStreamPath()).thenReturn(root);
+        when(properties.getExternalVideosPath()).thenReturn(directory.resolve("external"));
+        when(processExecutor.runMediaInfoCommand(source)).thenReturn(FULL_JSON);
+
+        assertThat(service.collectMediaInfo(source).getFilePath()).isEqualTo("/source.mkv");
+    }
+
+    @Test
+    void sourceProbeReportsInvalidJson(@TempDir Path directory) throws Exception {
+        Path source = Files.writeString(directory.resolve("source.mkv"), "media");
+        when(processExecutor.runMediaInfoCommand(source)).thenReturn("{invalid");
+
+        assertThatThrownBy(() -> service.collectSourceMediaInfo(source))
+                .hasMessage("Failed to parse MediaInfo JSON");
     }
 
     /** Trimmed but realistic `mediainfo --Output=JSON` shape. */

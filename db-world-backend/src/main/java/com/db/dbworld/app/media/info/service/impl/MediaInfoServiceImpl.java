@@ -32,6 +32,8 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -496,20 +498,33 @@ public class MediaInfoServiceImpl implements MediaInfoService {
     @Transactional(readOnly = true)
     @Override
     public MediaFileDto collectMediaInfo(Path filePath) {
+        return probeMediaInfo(filePath, toRelativePath(filePath));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MediaFileDto collectSourceMediaInfo(Path filePath) {
+        return probeMediaInfo(filePath, null);
+    }
+
+    private MediaFileDto probeMediaInfo(Path filePath, String relativePath) {
         String json = getRawJson(filePath);
+        List<TrackDto> trackDtos;
+        try {
+            trackDtos = parseTracks(json);
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new IllegalStateException("Failed to parse MediaInfo JSON", e);
+        }
 
         try {
-            List<TrackDto> trackDtos = parseTracks(json);
-
             return MediaFileDto.builder()
                     .fileName(filePath.getFileName().toString())
-                    .filePath(toRelativePath(filePath))
+                    .filePath(relativePath)
                     .fileSize(Files.exists(filePath) ? Files.size(filePath) : null)
                     .tracks(trackDtos)
                     .build();
-
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to parse MediaInfo JSON", e);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to read media file size: " + filePath, e);
         }
     }
 

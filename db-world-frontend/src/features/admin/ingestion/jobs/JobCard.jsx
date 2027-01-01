@@ -1,5 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { notify } from '@shared/notify';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   alpha,
   Box,
@@ -23,7 +22,6 @@ import {
 } from '@mui/icons-material';
 import { motion } from 'framer-motion';
 import TrackReviewDialog from './TrackReviewDialog';
-import CommonServices from '@shared/services/CommonServices';
 import {
   formatBytes as fmtBytes,
   formatDurationMs as fmtDurationMs,
@@ -204,24 +202,6 @@ function JobCardComponent({ job, queuePosition = 0 }) {
     if (sourceType === 'TORRENT') return 'secondary.main';
     return 'text.secondary';
   }, [sourceType]);
-
-  const handleCopyUrl = useCallback(async () => {
-  if (!uri) return;
-
-  try {
-    const result = await CommonServices.handleCopy(uri, {
-      enableFallback: true,
-      enableShare: true,
-      showToast: false,
-    });
-
-    notify[result?.success ? 'success' : 'error'](
-      result?.message || (result?.success ? 'Source URL copied' : 'Failed to copy URL')
-    );
-  } catch (error) {
-    notify.error(error?.message || 'Failed to copy URL');
-  }
-}, [uri]);
 
   return (
     <motion.div
@@ -442,9 +422,7 @@ function JobCardComponent({ job, queuePosition = 0 }) {
 
             {/* Bottom action row — same placement on mobile + desktop; spread across the row on desktop */}
             <BottomActions
-              onCopyUrl={handleCopyUrl}
               onOpenInfo={() => setInfoOpen(true)}
-              hasUri={!!uri}
               job={job}
               compact={isVeryNarrow}
               spread={!isSmDown}

@@ -246,7 +246,7 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
         ProcessingResult result = new ProcessingResult();
         MediaTechnicalInfo technicalInfo = MediaTagResolver.buildTechnicalInfo(
                 sourceFile.getFileName().toString());
-        MediaFileDto sourceInfo = mediaInfoService.collectMediaInfo(sourceFile);
+        MediaFileDto sourceInfo = mediaInfoService.collectSourceMediaInfo(sourceFile);
         technicalInfo = MediaTagResolver.withLanguageAudioProviders(technicalInfo, sourceInfo.getTracks().stream()
                 .filter(track -> "Audio".equals(track.getType())).map(TrackDto::getLanguage).toList());
         technicalInfo = new MediaTechnicalInfo(technicalInfo.originalFileName(), technicalInfo.videoSource(),

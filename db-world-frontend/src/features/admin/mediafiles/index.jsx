@@ -775,7 +775,7 @@ function EpisodeSection({ file }) {
         )}
       </Stack>
       <Typography variant="caption" sx={{ color: T.textMuted, display: 'block', mt: 0.75 }}>
-        Auto-detected from the filename on ingest; override here if it was wrong or missing.
+        Detected during ingestion; override here if it was wrong or missing.
       </Typography>
     </Box>
   );
@@ -909,7 +909,7 @@ function TrackDetailModal({ fileId, onClose, onRescan, onRepair, onLink, onCopyP
                       {res.anamorphic
                         ? <>Anamorphic — stored <b>{res.rawW}×{res.rawH}</b>, displays <b>{res.dispW}×{res.dispH}</b>. </>
                         : null}
-                      Detected video is <b>{res.dispW}×{res.dispH}</b> ({res.detectedLabel}); showing <b>{res.label}</b> from the filename.
+                      Detected video is <b>{res.dispW}×{res.dispH}</b> ({res.detectedLabel}); the quality label is <b>{res.label}</b>.
                     </Typography>
                   </Alert>
                 )}
@@ -1446,9 +1446,9 @@ export default function MediaFilesPage() {
       </AnimatePresence>
 
       {/* Dialogs */}
-      <TrackDetailModal fileId={detailFileId} onClose={() => setDetailFileId(null)}
+      {detailFileId && <TrackDetailModal fileId={detailFileId} onClose={() => setDetailFileId(null)}
         onRescan={doRescan} onStoryboard={doStoryboard} onRepair={doRepair}
-        onLink={(id) => setLinkTarget(id)} onCopyPath={doCopyPath} onDelete={(ids) => setDeleteTarget(ids)} />
+        onLink={(id) => setLinkTarget(id)} onCopyPath={doCopyPath} onDelete={(ids) => setDeleteTarget(ids)} />}
 
       <DeleteDialog open={!!deleteTarget} count={deleteTarget?.length ?? 0}
         onClose={() => setDeleteTarget(null)}

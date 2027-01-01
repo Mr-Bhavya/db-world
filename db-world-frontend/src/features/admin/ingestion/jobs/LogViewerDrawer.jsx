@@ -106,7 +106,8 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
   const content = (
     <>
       {/* Header */}
-      <DialogTitle
+      <Box
+        component={embedded ? 'div' : DialogTitle}
         sx={{
           px: { xs: 1.5, sm: 2.25 },
           py: 1.35,
@@ -119,9 +120,9 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
           direction="row"
           spacing={1}
           alignItems="center"
-          justifyContent="space-between"
+          justifyContent={embedded ? 'flex-end' : 'space-between'}
         >
-          <Stack direction="row" spacing={1.1} alignItems="center" minWidth={0}>
+          {!embedded && <Stack direction="row" spacing={1.1} alignItems="center" minWidth={0}>
             <Box
               sx={{
                 width: 38,
@@ -145,7 +146,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
                 {jobId ? `Report · ${jobId.slice(0, 8)}…` : 'HTML execution report'}
               </Typography>
             </Box>
-          </Stack>
+          </Stack>}
 
           {/* Uniform action buttons — kept as one right-aligned, non-wrapping row so
               they always line up (no mixed-height chips). */}
@@ -181,7 +182,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
             </Tooltip>}
           </Stack>
         </Stack>
-      </DialogTitle>
+      </Box>
 
       {/* Content */}
       <DialogContent

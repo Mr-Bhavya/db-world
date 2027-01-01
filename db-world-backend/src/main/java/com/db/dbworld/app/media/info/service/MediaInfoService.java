@@ -84,6 +84,9 @@ public interface MediaInfoService {
     @Transactional(readOnly = true)
     MediaFileDto collectMediaInfo(Path filePath);
 
+    /** Probe an ingestion source without exposing its temporary filesystem path. */
+    MediaFileDto collectSourceMediaInfo(Path filePath);
+
     /** Convert an entity to DTO (exposed for controller use). */
     MediaFileDto toDto(MediaFileEntity entity);
 
