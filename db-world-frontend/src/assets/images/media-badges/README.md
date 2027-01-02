@@ -31,10 +31,14 @@ media metadata, not certification or endorsement.
 | `imax.svg` | https://commons.wikimedia.org/wiki/File:Imax.svg (Cda stitch) |
 | `fhd.svg` | https://commons.wikimedia.org/wiki/File:Full_HD_1080_logo_(Sony).svg (unknown author) |
 | `hdr10-plus.svg` | https://commons.wikimedia.org/wiki/File:HDR_10_plus_logo_(black).svg (SVG by Premeditated) |
+| `dolby-digital-plus.svg` | https://commons.wikimedia.org/wiki/File:Dolby-Digital-Plus-Logo.svg (unknown author, source Sky) |
+| `h264.svg` | https://commons.wikimedia.org/wiki/File:H.264,_MPEG-4_AVC_logo.svg (Tiago Cotrim) |
+| `av1.svg` | https://commons.wikimedia.org/wiki/File:AV1_logo_2018.svg (Alliance for Open Media) |
 
 The original SVG files are unchanged. In dark mode, monochrome logos use a CSS
-invert treatment. FHD's solid lettering uses the theme text color in a data URL;
-its paths and patterned gold fills are preserved.
+invert treatment. FHD keeps its original lettering and gold fills at a larger
+display size. AV1's black lettering uses theme ink while its colored emblem is
+preserved. No new logo artwork is drawn.
 
 ## Tabler Icons
 
@@ -53,12 +57,16 @@ These are resolution symbols, not official certification logos.
 - DS4K describes a downscaled source, not output 4K resolution.
 - Dolby Digital artwork must not identify Dolby Digital Plus.
 - Show only reported metadata; missing HDR does not imply SDR.
-- HDR10, 8-bit, 12-bit, HLG, QHD, AVC, AV1, Dolby Digital Plus, TrueHD, DTS and DTS-HD
+- HDR10, 12-bit, HLG, QHD, TrueHD, DTS and DTS-HD
   currently use readable text, not invented artwork or another format's logo.
+- 8-bit is omitted from tags, but remains available in detailed specifications.
 - SVGs contain no scripts, external fonts or remote resources.
 
 `MediaFormatBadge` is the shared renderer for record and download tags. Download
-rows use a borderless artwork strip. Formats without exact artwork appear in a
+rows and hero tags use a borderless artwork strip. Each logo retains its aspect
+ratio; compact FHD and H.264 artwork uses more height than wide wordmarks.
+Hero artwork uses dark-surface ink independently of the global app theme.
+Formats without exact artwork appear in a
 separate text line; language and source information use plain labeled rows.
 
 Light surfaces do not use black artwork tiles. For downloaded SVGs with
@@ -70,3 +78,10 @@ Download file rows inherit the sheet surface instead of adding another fill.
 Recommended files have a full theme-accent outline and a text marker. Audio
 summaries show reported layouts with channel counts, or counts alone when the
 layout is unknown.
+
+Player media information uses section navigation with one scrolling content
+panel. Desktop and Android landscape show two columns when space permits;
+narrow layouts use one. Encoding settings are collapsed by default and expand
+into a height-limited area with the full value retained. Download media
+information keeps its overview and full specifications, using the same
+encoding-settings disclosure.

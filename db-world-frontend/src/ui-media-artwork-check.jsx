@@ -40,8 +40,13 @@ const episodeFiles = files.map((item, index) => ({
   general: { ...item.general, fileName: `Series.S01E03.${index === 0 ? '1080p.HEVC' : '720p.AVC'}.mkv`,
     duration: 2880, fileSize: index === 0 ? '2.8 GB' : '700 MB' },
 }));
-const audio = webAudioTracks(file.audio);
-const subtitles = webTextTracks(file.subtitle);
+const playerFile = {
+  ...file,
+  video: { ...file.video, encodingSettings: 'cabac=1 / ref=2 / deblock=1:-1:-1 / analyse=0x1:0x111 / me=esa / subme=9 / psy=1 / psy_rd=1.00:0.00 / mixed_ref=1 / me_range=24 / chroma_me=1 / trellis=2 / 8x8dct=1 / cqm=0 / deadzone=21,11 / fast_pskip=1 / chroma_qp_offset=-2 / threads=12 / sliced_threads=0 / nr=0 / decimate=1 / interlaced=0 / bluray_compat=0 / constrained_intra=0 / bframes=8 / b_pyramid=2 / b_adapt=2 / b_bias=0 / direct=3 / weightb=1 / open_gop=0 / weightp=2 / keyint=250 / keyint_min=25 / scenecut=40 / intra_refresh=0 / rc_lookahead=60 / rc=crf / mbtree=1 / crf=18.0 / qcomp=0.60 / qpmin=0 / qpmax=69 / qpstep=4 / ip_ratio=1.40 / aq=1:1.00' },
+  subtitle: [...file.subtitle, { language: 'Hindi', format: 'UTF-8', forced: false }],
+};
+const audio = webAudioTracks(playerFile.audio);
+const subtitles = webTextTracks(playerFile.subtitle);
 
 function Check() {
   const { mode, toggleMode, T } = useThemeMode();
@@ -58,6 +63,17 @@ function Check() {
         <Button onClick={() => show('download')}>Download tags</Button>
         <Button onClick={() => show('episode')}>TV episode example</Button>
         <Button onClick={() => show('player')}>Player info</Button>
+        <Button onClick={() => show('playerDesktop')}>Desktop player info</Button>
+      </Box>
+      <Box sx={{ bgcolor: darkTokens.mediaSheetBg, p: 2, mb: 3 }}>
+        <Typography component="h2" variant="h6" sx={{ mb: 1, color: darkTokens.text }}>Hero tags</Typography>
+        <TechBadgeRow layout="hero" files={[{ ...file, video: { ...file.video, bitDepth: 8 } }]} />
+        <Box sx={{ mt: 2 }}>
+          <TechBadgeRow layout="hero" files={[{ video: { format: 'AVC', bitDepth: 8 } }]} />
+        </Box>
+        <Box sx={{ mt: 2 }}>
+          <TechBadgeRow layout="hero" files={[{ video: { format: 'AV1', bitDepth: 8 } }]} />
+        </Box>
       </Box>
       {files.map(item => <Box key={item.mediaFileId} sx={{ mb: 3 }}>
         <Typography component="h2" variant="h6" sx={{ mb: 1 }}>
@@ -69,9 +85,10 @@ function Check() {
       {layout === 'download' && <DownloadSheet open={open} onClose={() => setOpen(false)} files={files} heading="Download film" />}
       {layout === 'episode' && <DownloadSheet open={open} onClose={() => setOpen(false)} files={episodeFiles}
         heading="Episode 3" subheading="Sample series | Season 1" episode={episode} />}
-      {layout === 'player' && <Box sx={{ position: 'fixed', inset: 0, bgcolor: T.cinemaBg, color: darkTokens.text, zIndex: 1402 }}>
-        <PlayerMediaInfoSheet open={open} onClose={() => { setOpen(false); setLayout('details'); }} hasHover={false}
-          variants={[]} info={file} audioTracks={audio} textTracks={subtitles} curAudio={0} curText={-1} />
+      {['player', 'playerDesktop'].includes(layout) && <Box sx={{ position: 'fixed', inset: 0, bgcolor: T.cinemaBg, color: darkTokens.text, zIndex: 1402 }}>
+        <PlayerMediaInfoSheet open={open} onClose={() => { setOpen(false); setLayout('details'); }} hasHover={layout === 'playerDesktop'}
+          pos={{ left: 16, top: 24, width: 680 }}
+          variants={[]} info={playerFile} audioTracks={audio} textTracks={subtitles} curAudio={0} curText={-1} />
       </Box>}
     </Box>
   </ThemeProvider>;

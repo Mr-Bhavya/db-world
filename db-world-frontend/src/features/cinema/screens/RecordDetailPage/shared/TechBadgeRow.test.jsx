@@ -10,8 +10,8 @@ import imax from '@assets/images/media-badges/imax.svg';
 import imaxEnhanced from '@assets/images/media-badges/imax-enhanced.svg';
 import ds4k from '@assets/images/media-badges/ds4k.svg';
 import fhd from '@assets/images/media-badges/fhd.svg';
-import fhdSvg from '@assets/images/media-badges/fhd.svg?raw';
-import { darkTokens } from '@shared/theme';
+import dolbyDigitalPlus from '@assets/images/media-badges/dolby-digital-plus.svg';
+import h264 from '@assets/images/media-badges/h264.svg';
 import dci2k from '@assets/images/media-badges/2k.svg';
 import eightK from '@assets/images/media-badges/8k.svg';
 import uhd from '@assets/images/media-badges/4k.svg';
@@ -23,8 +23,7 @@ import TechBadgeRow from './TechBadgeRow';
 const render = files => renderToStaticMarkup(
   <ThemeTokensProvider><TechBadgeRow files={files} /></ThemeTokensProvider>,
 );
-const themedFhd = `data:image/svg+xml,${encodeURIComponent(fhdSvg.replace(/fill="#[0-9a-f]{6}"/gi, `fill="${darkTokens.text}"`))}`;
-const imageSource = asset => renderToStaticMarkup(<img src={asset === fhd ? themedFhd : asset} alt="" />).match(/src="[^"]*"/)[0];
+const imageSource = asset => renderToStaticMarkup(<img src={asset} alt="" />).match(/src="[^"]*"/)[0];
 
 describe('TechBadgeRow', () => {
   it('shows presentation, bit depth and audio tags from the best file', () => {
@@ -40,7 +39,8 @@ describe('TechBadgeRow', () => {
       expect(markup).toContain(`alt="${label}"`);
       expect(markup).not.toContain(`>${label}<`);
     }
-    expect(markup).toContain('>Dolby Digital Plus<');
+    expect(markup).toContain(imageSource(dolbyDigitalPlus));
+    expect(markup).not.toContain('>Dolby Digital Plus<');
     for (const asset of [tenBit, ds4k, hevc, atmos, imax]) {
       expect(markup).toContain(imageSource(asset));
     }
@@ -55,7 +55,8 @@ describe('TechBadgeRow', () => {
       technicalInfo: { presentationTags: ['IMAX Enhanced'] },
     }]);
     expect(markup).toContain('>1440p<');
-    expect(markup).toContain('>AV1<');
+    expect(markup).toContain('alt="AV1"');
+    expect(markup).not.toContain('>AV1<');
     expect(markup).toContain(imageSource(imaxEnhanced));
     expect(markup).not.toContain(imageSource(dci2k));
     expect(markup).not.toContain(imageSource(uhd));
@@ -70,7 +71,7 @@ describe('TechBadgeRow', () => {
     const markup = render([{ video: { resolution, bitDepth: 8 } }]);
     expect(markup).toContain(imageSource(asset));
     expect(markup).toContain(`alt="${label}"`);
-    expect(markup).toContain('>8-bit<');
+    expect(markup).not.toContain('8-bit');
     expect(markup).not.toContain(imageSource(sdr));
   });
 
@@ -82,7 +83,9 @@ describe('TechBadgeRow', () => {
     expect(markup).toContain(imageSource(hdr10Plus));
     expect(markup).toContain(imageSource(atmos));
     expect(markup).toContain('alt="HDR10+"');
-    for (const label of ['12-bit', 'H.264', 'TrueHD', 'DTS-HD']) {
+    expect(markup).toContain(imageSource(h264));
+    expect(markup).not.toContain('>H.264<');
+    for (const label of ['12-bit', 'TrueHD', 'DTS-HD']) {
       expect(markup).toContain(`>${label}<`);
     }
     expect(markup).not.toContain('>HDR10<');
@@ -119,7 +122,8 @@ describe('TechBadgeRow', () => {
     );
     expect(markup).toContain('alt="1080p"');
     expect(markup).toContain('alt="HEVC"');
-    expect(markup).toContain('Other formats: Dolby Digital Plus');
+    expect(markup).toContain(imageSource(dolbyDigitalPlus));
+    expect(markup).not.toContain('Other formats:');
     expect(markup).not.toContain('>HEVC<');
     expect(markup).not.toContain('background-color:#141414');
   });
@@ -143,7 +147,7 @@ describe('TechBadgeRow', () => {
     }
   });
 
-  it('renders dark-theme artwork without white backing plates and preserves FHD paths', () => {
+  it('renders dark-theme artwork without backing plates and preserves the original FHD ink', () => {
     const renderBadge = label => renderToStaticMarkup(
       <ThemeTokensProvider><MediaFormatBadge label={label} plain /></ThemeTokensProvider>,
     );
@@ -151,10 +155,35 @@ describe('TechBadgeRow', () => {
     expect(mono).toContain('filter:brightness(0) invert(1)');
     expect(mono).not.toContain('background-color:#ffffff');
     const markup = renderBadge('FHD');
-    const source = markup.match(/src="([^"]+)"/)[1];
-    const svg = decodeURIComponent(source.slice(source.indexOf(',') + 1));
-    expect(svg).toContain(`fill="${darkTokens.text}"`);
-    expect(svg.match(/\bd="[^"]+"/g)).toEqual(fhdSvg.match(/\bd="[^"]+"/g));
+    expect(markup).toContain(imageSource(fhd));
+    expect(markup).toContain('height:40px');
     expect(markup).not.toContain('background-color:#ffffff');
+  });
+
+  it('hides 8-bit in hero and download tags while preserving higher bit depths', () => {
+    for (const layout of ['hero', 'download']) {
+      const markup = renderToStaticMarkup(<ThemeTokensProvider><TechBadgeRow layout={layout}
+        files={[{ video: { resolution: '1920x1080', format: 'AVC', bitDepth: 8 } }]} /></ThemeTokensProvider>);
+      expect(markup).not.toContain('8-bit');
+      expect(markup).toContain('alt="H.264"');
+      expect(markup).toContain('border:none');
+    }
+    expect(render([{ video: { bitDepth: 10 } }])).toContain('alt="10-bit"');
+  });
+
+  it('themes only AV1 lettering on a dark hero even when the app theme is light', () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', { getItem: () => 'light' });
+    try {
+      const markup = renderToStaticMarkup(<ThemeTokensProvider><TechBadgeRow layout="hero"
+        files={[{ video: { format: 'AV1' }, audio: [{ format: 'E-AC-3' }] }]} /></ThemeTokensProvider>);
+      const source = markup.match(/src="([^"]+)" alt="AV1"/)[1];
+      const svg = decodeURIComponent(source.slice(source.indexOf(',') + 1));
+      expect(svg).toContain('<svg fill="#ffffff" ');
+      for (const color of ['#fbac30', '#12b17d', '#bb255c']) expect(svg).toContain(color);
+      expect(markup).toContain('filter:brightness(0) invert(1)');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

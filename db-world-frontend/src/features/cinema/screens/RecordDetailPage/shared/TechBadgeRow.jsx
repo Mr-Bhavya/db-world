@@ -58,7 +58,8 @@ export default function TechBadgeRow({ files = [], sx, layout = 'tags' }) {
       hdrTags,
       codec: getCodec(file?.video?.format),
       objectAudio: objectAudioTag(file?.audio),
-      bitDepth: Number(file?.video?.bitDepth) > 0 ? `${file.video.bitDepth}-bit` : null,
+      bitDepth: Number(file?.video?.bitDepth) > 0 && Number(file.video.bitDepth) !== 8
+        ? `${file.video.bitDepth}-bit` : null,
       presentation: file?.technicalInfo?.presentationTags
         ?? getSourceTags(file?.general?.fileName).filter(tag => ['DS4K', 'IMAX'].includes(tag)),
       audioCodecs,
@@ -85,8 +86,8 @@ export default function TechBadgeRow({ files = [], sx, layout = 'tags' }) {
   }
 
   return (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.6, ...sx }}>
-      {labels.map(label => <MediaFormatBadge key={label} label={label} />)}
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, ...sx }}>
+      {labels.map(label => <MediaFormatBadge key={label} label={label} plain={layout === 'hero'} onDark={layout === 'hero'} />)}
     </Box>
   );
 }

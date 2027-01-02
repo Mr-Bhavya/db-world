@@ -1029,7 +1029,7 @@ export default function Hero({
                   ))}
                 </Box>
               ) : (
-                <TechBadgeRow files={files} sx={{ mt: 1 }} />
+                <TechBadgeRow files={files} layout="hero" sx={{ mt: 1 }} />
               )}
             </Box>
 

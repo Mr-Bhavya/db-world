@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Typography } from '@mui/material';
+import { Box, Tab, Tabs, Typography } from '@mui/material';
 import CommonServices from '@shared/services/CommonServices';
 import { getAudioChannelLabel, getHdrTags, getQuality, objectAudioTag } from './helpers';
 import { audioSourceLabel, fileSpecs, mbps, sourceSpecs, toBridgeRows, videoSpecs } from '../player/hybrid/mediaSpecs';
@@ -76,6 +76,20 @@ const colorLabels = new Set(['Transfer', 'HDR format', 'Color space', 'Color ran
 const videoPriority = ['Resolution', 'Codec', 'Profile', 'Bit depth', 'Frame rate', 'Bitrate',
   'Bitrate mode', 'Maximum bitrate', 'Minimum bitrate'];
 
+export function displayMediaInfoSections(sections) {
+  return sections.flatMap(section => {
+    if (section.title !== 'Video') return [section];
+    const colors = section.rows.filter(([label]) => colorLabels.has(label));
+    const main = section.rows.filter(([label]) => !colorLabels.has(label));
+    const ordered = [...videoPriority.flatMap(label => main.filter(([name]) => name === label)),
+      ...main.filter(([label]) => !videoPriority.includes(label))];
+    return [
+      ...(ordered.length ? [{ ...section, rows: ordered }] : []),
+      ...(colors.length ? [{ title: 'Color and HDR', rows: colors }] : []),
+    ];
+  });
+}
+
 export function mediaInfoOverview(file) {
   const v = file?.video ?? {};
   const quality = getQuality(v, file?.general?.fileName);
@@ -113,25 +127,38 @@ export function nativeMediaInfoSections(file) {
   ]);
   return [
     ...(overviewRows.length ? [{ title: 'Overview', rows: toBridgeRows(overviewRows) }] : []),
-    ...sections.flatMap(section => {
-      if (section.title !== 'Video') return [{ title: section.title, rows: toBridgeRows(section.rows) }];
-      const color = section.rows.filter(([label]) => colorLabels.has(label));
-      const video = section.rows.filter(([label]) => !colorLabels.has(label));
-      return [
-        ...(video.length ? [{ title: 'Video', rows: toBridgeRows(video) }] : []),
-        ...(color.length ? [{ title: 'Color and HDR', rows: toBridgeRows(color) }] : []),
-      ];
-    }),
+    ...displayMediaInfoSections(sections).map(section => ({ title: section.title, rows: toBridgeRows(section.rows) })),
   ];
 }
 
-export default function MediaInfoDetails({ file, sections = mediaInfoSections(file), tokens: T, scale = 1 }) {
+export default function MediaInfoDetails({ file, sections = mediaInfoSections(file), tokens: T, scale = 1, navigation = false }) {
+  const id = React.useId();
+  const [selected, setSelected] = React.useState('Overview');
+  const scrollRef = React.useRef(null);
+  const displayed = displayMediaInfoSections(sections);
+  const active = displayed.some(section => section.title === selected) ? selected : 'Overview';
+  React.useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [active]);
   const overview = mediaInfoOverview(file);
   const rows = values => (
     <Box component="dl" sx={{ m: 0, display: 'grid',
       gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, columnGap: 3 }}>
       {values.map(([label, value]) => (
-        <Box key={label} sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 0.9fr) minmax(0, 1.1fr)',
+        label === 'Encoding settings' ? <Box component="div" key={label} sx={{ gridColumn: '1 / -1', py: 1 }}>
+          <Typography component="dt" sx={{ fontSize: 'inherit', color: T.textMuted }}>{label}</Typography>
+          <Box component="dd" sx={{ m: 0 }}><Box component="details" sx={{ color: T.text }}>
+            <Box component="summary" sx={{ cursor: 'pointer', py: 1, fontWeight: 600,
+              '&:focus-visible': { outline: theme => `${theme.spacing(0.25)} solid ${T.teal}`, outlineOffset: theme => theme.spacing(0.25) } }}>
+              Show full settings
+            </Box>
+            <Box component="pre" tabIndex={0} aria-label="Full encoding settings"
+              sx={{ m: 0, p: 1.5, boxSizing: 'border-box', maxHeight: theme => theme.spacing(24), overflow: 'auto',
+                whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 'inherit',
+                bgcolor: T.mediaCardBg, borderRadius: 1 }}>{String(value).replace(/ \/ /g, '\n')}</Box>
+          </Box></Box>
+        </Box> : <Box key={label} sx={{ display: 'grid',
+          gridTemplateColumns: navigation ? 'minmax(0, 1fr)' : 'minmax(0, 0.9fr) minmax(0, 1.1fr)',
           gap: 1.5, py: 1, minWidth: 0, borderBottom: 1, borderColor: T.border }}>
           <Typography component="dt" sx={{ fontSize: 'inherit', color: T.textMuted, overflowWrap: 'anywhere' }}>{label}</Typography>
           <Typography component="dd" sx={{ m: 0, fontSize: 'inherit', color: T.text, overflowWrap: 'anywhere',
@@ -152,14 +179,13 @@ export default function MediaInfoDetails({ file, sections = mediaInfoSections(fi
     </Box>
   );
   if (!sections.length) return <Typography sx={{ color: T.textMuted }}>No media details available.</Typography>;
-  return (
-    <Box sx={{ color: T.text, fontSize: theme => `calc(${theme.typography.body2.fontSize} * ${scale})` }}>
+  const overviewContent = (
       <Box sx={{ py: 2, borderBottom: 1, borderColor: T.border }}>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 1.15fr) minmax(0, 1fr)' },
           columnGap: 3, rowGap: 2 }}>
           <Box>
             <Typography variant="body2" sx={{ color: T.textMuted }}>Picture quality</Typography>
-            <Typography component="h3" variant={overview.quality ? 'h3' : 'h6'}
+            <Typography component="h3" variant={overview.quality ? navigation ? 'h4' : 'h3' : 'h6'}
               sx={{ my: 0.5, fontWeight: 700, color: T.text }}>{overview.quality || 'Quality not reported'}</Typography>
             {overview.geometry && <Typography sx={{ fontSize: 'inherit', color: T.textMuted }}>{overview.geometry}</Typography>}
             {overview.color && <Typography sx={{ fontSize: 'inherit', color: T.text }}>{overview.color}</Typography>}
@@ -173,27 +199,47 @@ export default function MediaInfoDetails({ file, sections = mediaInfoSections(fi
           HDR playback depends on your screen and player.
         </Typography>}
       </Box>
+  );
+  const sectionContent = section => (
+    <Box component="section" key={section.title} sx={{ py: 1.5 }}>
+      <Typography component="h4" variant="h6" sx={{ mb: 0.5, color: T.text, fontWeight: 700 }}>
+        {section.title}{section.status ? ` (${section.status})` : ''}
+      </Typography>
+      {section.note && <Typography sx={{ fontSize: 'inherit', color: T.textMuted }}>{section.note}</Typography>}
+      {rows(section.rows)}
+    </Box>
+  );
+  if (navigation) {
+    const panels = [{ title: 'Overview' }, ...displayed];
+    return <Box sx={{ color: T.text, display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0,
+      fontSize: theme => `calc(${theme.typography.body2.fontSize} * ${scale})` }}>
+      <Tabs value={active} onChange={(_, value) => setSelected(value)} variant="scrollable" scrollButtons="auto"
+        allowScrollButtonsMobile aria-label="Media info sections"
+        slotProps={{ scrollButtons: { component: 'button', type: 'button', 'aria-label': 'Scroll media sections' } }}
+        sx={{ flexShrink: 0, borderBottom: 1, borderColor: T.border,
+          '& .MuiTabs-indicator': { bgcolor: T.teal },
+          '& .MuiTabScrollButton-root': { color: T.text, bgcolor: 'transparent', border: 0,
+            '&:hover': { bgcolor: T.mediaCardBg } },
+          '& .MuiTab-root': { color: T.textMuted, textTransform: 'none', fontWeight: 600 },
+          '& .MuiTab-root.Mui-selected': { color: T.text },
+          '& .Mui-focusVisible': { outline: theme => `${theme.spacing(0.25)} solid ${T.teal}`, outlineOffset: theme => theme.spacing(-0.25) } }}>
+        {panels.map((section, index) => <Tab key={section.title} value={section.title}
+          label={`${section.title}${section.status ? ` (${section.status})` : ''}`}
+          id={`${id}-tab-${index}`} aria-controls={`${id}-panel-${index}`} />)}
+      </Tabs>
+      <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', px: 2, pb: 2 }}>
+        {panels.map((section, index) => <Box key={section.title} role="tabpanel" hidden={active !== section.title}
+          id={`${id}-panel-${index}`} aria-labelledby={`${id}-tab-${index}`} tabIndex={0}>
+          {section.title === 'Overview' ? overviewContent : sectionContent(section)}
+        </Box>)}
+      </Box>
+    </Box>;
+  }
+  return (
+    <Box sx={{ color: T.text, fontSize: theme => `calc(${theme.typography.body2.fontSize} * ${scale})` }}>
+      {overviewContent}
       <Typography component="h3" variant="h6" sx={{ pt: 2, color: T.text, fontWeight: 700 }}>All file details</Typography>
-      {sections.map(section => {
-        const main = section.title === 'Video' ? section.rows.filter(([label]) => !colorLabels.has(label)) : section.rows;
-        const ordered = section.title === 'Video'
-          ? [...videoPriority.flatMap(label => main.filter(([name]) => name === label)),
-            ...main.filter(([label]) => !videoPriority.includes(label))] : main;
-        const colors = section.title === 'Video' ? section.rows.filter(([label]) => colorLabels.has(label)) : [];
-        return (
-          <Box component="section" key={section.title} sx={{ py: 1.5 }}>
-            <Typography component="h4" variant="h6" sx={{ mb: 0.5, color: T.text, fontWeight: 700 }}>
-              {section.title}{section.status ? ` (${section.status})` : ''}
-            </Typography>
-            {section.note && <Typography sx={{ fontSize: 'inherit', color: T.textMuted }}>{section.note}</Typography>}
-            {rows(ordered)}
-            {colors.length > 0 && <>
-              <Typography component="h5" variant="subtitle2" sx={{ mt: 2, mb: 0.5, color: T.text }}>Color and HDR</Typography>
-              {rows(colors)}
-            </>}
-          </Box>
-        );
-      })}
+      {displayed.map(sectionContent)}
     </Box>
   );
 }

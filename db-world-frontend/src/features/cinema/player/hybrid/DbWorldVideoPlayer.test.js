@@ -58,7 +58,8 @@ describe('web player track metadata fallback', () => {
         audioTracks: [{ id: 9, language: 'English', format: 'AAC' }],
         textTracks: [], curAudio: 9, curText: -1,
       }));
-      const first = markup.slice(markup.indexOf('Audio 1 (PLAYING)'), markup.indexOf('Audio 2'));
+      const first = markup.match(/<section\b[^>]*>[\s\S]*?<\/section>/g)
+        .find(section => section.includes('Audio 1 (PLAYING)'));
       expect(first).toContain('AMAZON');
       expect(first).toContain('16 bits');
       expect(first).not.toContain('JHS');
@@ -74,6 +75,21 @@ describe('web player track metadata fallback', () => {
       }));
       expect(markup).toContain('Full HD');
       expect(markup).not.toContain('SDR');
+    });
+
+    it('starts with overview navigation and keeps full encoding settings in a collapsed disclosure', () => {
+      const settings = 'cabac=1 / ref=2 / deblock=1:-1:-1 / analyse=0x1:0x111';
+      const markup = renderToStaticMarkup(React.createElement(MediaInfoContent, {
+        info: { general: { format: 'Matroska' }, video: { format: 'AVC', encodingSettings: settings } },
+      }));
+      expect(markup).toContain('aria-label="Media info sections"');
+      expect(markup).toMatch(/role="tab" aria-selected="true"[^>]*>Overview/);
+      expect(markup).toContain('role="tabpanel" hidden=""');
+      expect(markup).toContain('<details');
+      expect(markup).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
+      expect(markup).toContain('aria-label="Full encoding settings"');
+      expect(markup).toMatch(/<details\b[^>]*>[\s\S]*?<pre\b[^>]*aria-label="Full encoding settings"[\s\S]*?<\/pre><\/details>/);
+      for (const setting of settings.split(' / ')) expect(markup).toContain(setting);
     });
   });
 

@@ -875,7 +875,7 @@ export default function DbWorldVideoPlayer({
   };
   const openQuality   = (btnRef) => openMenu('quality',   () => { if (btnRef?.current) setQualityPos(anchorAbove(btnRef.current, 340)); });
   const openAudioSubs = (btnRef) => openMenu('audioSubs', () => { if (btnRef?.current) setAudioSubsPos(anchorAbove(btnRef.current, 520)); });
-  const openInfo      = (btnRef) => openMenu('info',      () => { if (btnRef?.current) setInfoPos(anchorAbove(btnRef.current, 440)); });
+  const openInfo      = (btnRef) => openMenu('info',      () => { if (btnRef?.current) setInfoPos(anchorAbove(btnRef.current, 680)); });
   const openEpisodes  = ()       => openMenu('episodes',  () => { if (epBtnRef.current) setEpPos(anchorAbove(epBtnRef.current, 400)); });
   const openChannels  = ()       => {
     onChannelsOpen?.();   // the list is fetched lazily; this is what triggers it
@@ -2116,7 +2116,7 @@ function Sheet({
   open, hasHover, pos, title, onClose,
   mobileFull = false, desktopHeader = false,
   desktopPad = '8px 0', desktopMaxH = '60vh',
-  panelHandlers = {}, contentLabel, children,
+  panelHandlers = {}, contentLabel, managedScroll = false, children,
 }) {
   const scale = useContext(ScaleCtx);
   const reduce = useReducedMotion();
@@ -2133,6 +2133,7 @@ function Sheet({
         };
     return (
       <div className="dbw-scroll" {...panelHandlers} onClick={(e) => e.stopPropagation()}
+        onKeyDown={managedScroll ? e => { if (e.key !== 'Escape') e.stopPropagation(); } : undefined}
         role={contentLabel ? 'region' : undefined} aria-label={contentLabel} tabIndex={contentLabel ? 0 : undefined}
         style={{ position: 'absolute',
           left: pos.left, width: pos.width,
@@ -2140,15 +2141,17 @@ function Sheet({
           transformOrigin: pos.top != null ? 'top center' : 'bottom center',
           transition: reduce ? 'opacity 0.12s ease' : 'opacity 0.16s ease, transform 0.16s ease', ...anim,
           maxWidth: 'min(92vw, 760px)', maxHeight: desktopMaxH, overflowX: 'hidden',
-          overflowY: 'auto', padding: desktopPad, zIndex: 31, ...PANEL_LOOK }}>
+          overflowY: 'auto', padding: desktopPad, zIndex: 31, ...PANEL_LOOK,
+          ...(managedScroll ? { height: desktopMaxH, display: 'flex', flexDirection: 'column', overflowY: 'hidden',
+            padding: 0, background: darkTokens.mediaSheetBg } : {}) }}>
         {desktopHeader && title && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: `0 ${Math.round(18 * scale)}px 12px` }}>
+            padding: `0 ${Math.round(18 * scale)}px 12px`, flexShrink: 0 }}>
             <span style={{ fontWeight: 700, fontSize: Math.round(17 * scale) }}>{title}</span>
             <IconBtn onClick={onClose} ariaLabel="Close"><CloseIcon /></IconBtn>
           </div>
         )}
-        {children}
+        {managedScroll ? <div style={{ flex: 1, minHeight: 0 }}>{children}</div> : children}
       </div>
     );
   }
@@ -2163,10 +2166,12 @@ function Sheet({
       style={{ position: 'absolute', inset: 0, zIndex: 31, display: 'flex', alignItems: 'flex-end',
         background: 'rgba(0,0,0,0.55)', opacity: shown ? 1 : 0, transition: 'opacity 0.2s ease' }}>
       <div className="dbw-sheet" onClick={(e) => e.stopPropagation()}
+        onKeyDown={managedScroll ? e => { if (e.key !== 'Escape') e.stopPropagation(); } : undefined}
         style={{ width: '100%', display: 'flex', flexDirection: 'column',
-          ...(mobileFull ? { height: '92vh' } : { maxHeight: '78vh' }),
+          ...(mobileFull ? { height: '92vh' } : managedScroll ? { height: '78vh' } : { maxHeight: '78vh' }),
           // Frosted glass: slightly translucent over a blurred view of the dimmed video behind.
           background: 'rgba(20,20,22,0.82)', backdropFilter: 'blur(22px)', WebkitBackdropFilter: 'blur(22px)',
+          ...(managedScroll ? { background: darkTokens.mediaSheetBg } : {}),
           borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTop: '1px solid rgba(255,255,255,0.14)',
           boxShadow: '0 -16px 50px rgba(0,0,0,0.7)', paddingBottom: 'env(safe-area-inset-bottom, 0px)',
           transform: shown ? 'translateY(0)' : 'translateY(100%)',
@@ -2185,8 +2190,9 @@ function Sheet({
         {/* body — full-width sheet, but readable content is capped + centered */}
         <div className="dbw-noscroll" role={contentLabel ? 'region' : undefined} aria-label={contentLabel}
           tabIndex={contentLabel ? 0 : undefined} style={{ overflowY: 'auto', overflowX: 'hidden', flex: 1,
-          padding: '6px 0 14px', WebkitOverflowScrolling: 'touch' }}>
-          <div style={{ maxWidth: 720, margin: '0 auto', width: '100%' }}>{children}</div>
+          padding: '6px 0 14px', WebkitOverflowScrolling: 'touch',
+          ...(managedScroll ? { minHeight: 0, overflowY: 'hidden', padding: 0 } : {}) }}>
+          <div style={{ maxWidth: 720, margin: '0 auto', width: '100%', ...(managedScroll ? { height: '100%' } : {}) }}>{children}</div>
         </div>
       </div>
     </div>
@@ -2312,7 +2318,7 @@ function SpecBadges({ badges, scale }) {
 export function PlayerMediaInfoSheet({ open, onClose, hasHover, pos, panelHandlers, live, title, liveInfo, ...mediaProps }) {
   return (
     <Sheet open={open} hasHover={hasHover} pos={pos} title={live ? 'Channel info' : 'Media info'}
-      desktopHeader onClose={onClose} panelHandlers={panelHandlers} contentLabel="Player media information">
+      desktopHeader managedScroll={!live} onClose={onClose} panelHandlers={panelHandlers} contentLabel="Player media information">
       {live ? <LiveInfoContent title={title} info={liveInfo} /> : <MediaInfoContent {...mediaProps} />}
     </Sheet>
   );
@@ -2370,8 +2376,8 @@ export function MediaInfoContent({ variants = [], curQualityId, audioTracks = []
     audio: audioTracks.length ? audioTracks : info?.audio || [],
     subtitle: textTracks.length ? textTracks.map(track => ({ ...track, format: subFormat(track) || track.format })) : info?.subtitle || [],
   };
-  return <Box sx={{ px: 2, py: 1 }}>
-    <MediaInfoDetails file={overviewFile} sections={sections} tokens={darkTokens} scale={scale} />
+  return <Box sx={{ height: '100%', minHeight: 0 }}>
+    <MediaInfoDetails file={overviewFile} sections={sections} tokens={darkTokens} scale={scale} navigation />
   </Box>;
 }
 
