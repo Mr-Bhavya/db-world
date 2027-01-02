@@ -168,6 +168,7 @@ data class PlayerVariant(
     val sourceSpecs: List<PlayerSpec> = emptyList(),
     val badges: List<PlayerBadge> = emptyList(),
     val audioInfo: List<PlayerSpec> = emptyList(),
+    val infoSections: List<PlayerInfoSection> = emptyList(),
 )
 
 /**
@@ -176,6 +177,8 @@ data class PlayerVariant(
  * format all come from the API, so JS formats them once and both players print the same text.
  */
 data class PlayerSpec(val name: String, val detail: String)
+
+data class PlayerInfoSection(val title: String, val rows: List<PlayerSpec>)
 
 /** A tech badge for the pause card (4K / HDR10 / ATMOS / H.265). [color] is "#rrggbb". */
 data class PlayerBadge(val label: String, val color: String, val filled: Boolean)

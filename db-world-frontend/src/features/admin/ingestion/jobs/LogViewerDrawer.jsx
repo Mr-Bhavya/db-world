@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
 import {
   alpha,
   Alert,
@@ -24,9 +24,10 @@ import {
   OpenInFull,
   Refresh,
 } from '@mui/icons-material';
-import { getJobReport } from '../services/ingestionApi';
 import SheetDialog from '@shared/components/SheetDialog';
+import { notify } from '@shared/notify';
 import { injectLogTheme } from '../utils/logTheme';
+import { downloadJobReport, useJobReport } from './useJobReport';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Transition
@@ -47,9 +48,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const iframeRef = useRef(null);
 
-  const [html, setHtml] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const { data: html = '', isLoading: loading, isFetching, error, refetch: fetchReport } = useJobReport(jobId, open);
   const [maximized, setMaximized] = useState(false);
 
   const themedHtml = useMemo(() => {
@@ -57,47 +56,13 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
     return injectLogTheme(html, { isDark, T, padding: 10 });
   }, [html, isDark, T]);
 
-  const fetchReport = useCallback(async () => {
-    if (!jobId) return;
-
-    setLoading(true);
-    setError(null);
-
+  const downloadHtml = () => {
     try {
-      const res = await getJobReport(jobId);
-      const report = typeof res === 'string' ? res : res?.data;
-      if (typeof report !== 'string') throw new Error('Invalid job report response');
-      setHtml(report);
+      downloadJobReport(themedHtml, jobId);
     } catch (e) {
-      setError(e?.response?.data?.message ?? 'Failed to load report');
-      setHtml('');
-    } finally {
-      setLoading(false);
+      notify.error(e?.message || 'Failed to download job report');
     }
-  }, [jobId]);
-
-  useEffect(() => {
-    if (open && jobId) {
-      fetchReport();
-    }
-  }, [open, jobId, fetchReport]);
-
-  const downloadHtml = useCallback(() => {
-    if (!html || !jobId) return;
-
-    const blob = new Blob([html], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-
-    a.href = url;
-    a.download = `job-${jobId}.html`;
-    // Must be in the DOM for the click to trigger a download in Firefox/Safari.
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-
-    URL.revokeObjectURL(url);
-  }, [html, jobId]);
+  };
 
   // Maximize = fill the viewport. The explicit Paper sizing below must yield to it,
   // otherwise the fullScreen prop has no visible effect.
@@ -106,7 +71,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
   const content = (
     <>
       {/* Header */}
-      <Box
+      {!embedded && <Box
         component={embedded ? 'div' : DialogTitle}
         sx={{
           px: { xs: 1.5, sm: 2.25 },
@@ -161,8 +126,8 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
 
             <Tooltip title="Refresh">
               <span>
-                <IconButton aria-label="Refresh job logs" size="small" onClick={fetchReport} disabled={loading}>
-                  {loading ? <CircularProgress size={16} /> : <Refresh fontSize="small" />}
+                <IconButton aria-label="Refresh job logs" size="small" onClick={() => fetchReport()} disabled={isFetching}>
+                  {isFetching ? <CircularProgress size={16} /> : <Refresh fontSize="small" />}
                 </IconButton>
               </span>
             </Tooltip>
@@ -182,7 +147,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
             </Tooltip>}
           </Stack>
         </Stack>
-      </Box>
+      </Box>}
 
       {/* Content */}
       <DialogContent
@@ -210,11 +175,11 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
           <Box sx={{ p: 2 }}>
             <Stack spacing={1.25}>
               <Alert severity="error" sx={{ borderRadius: 3 }}>
-                {error}
+                {error?.response?.data?.message || error?.message || 'Failed to load report'}
               </Alert>
 
               <Stack direction="row" spacing={1}>
-                <Button variant="outlined" size="small" onClick={fetchReport}>
+                <Button variant="outlined" size="small" onClick={() => fetchReport()}>
                   Retry
                 </Button>
                 {!embedded && <Button variant="text" size="small" onClick={onClose}>
@@ -272,7 +237,7 @@ function LogViewerDrawerComponent({ jobId, open, onClose, embedded = false }) {
                 This job does not have an HTML report available yet. Try refreshing after the job progresses.
               </Typography>
 
-              <Button variant="outlined" size="small" onClick={fetchReport}>
+              <Button variant="outlined" size="small" onClick={() => fetchReport()}>
                 Refresh
               </Button>
             </Stack>

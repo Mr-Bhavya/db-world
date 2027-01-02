@@ -157,6 +157,16 @@ export function objectAudioTag(audioTracks) {
   return null;
 }
 
+export function getAudioChannelLabel(track) {
+  const channels = Number(track?.channels);
+  const count = Number.isInteger(channels) && channels > 0 ? `${channels} ch` : null;
+  const layout = String(track?.channelLayout || '').trim();
+  if (/^\d+\.\d+(?:\.\d+)?$/.test(layout)) return count ? `${layout} (${count})` : layout;
+  if (channels === 2) return 'Stereo (2 ch)';
+  if (channels === 1) return 'Mono (1 ch)';
+  return count || (/^(stereo|mono)$/i.test(layout) ? layout : null);
+}
+
 export function getSeason(fileName) {
   if (!fileName) return null;
   const m = fileName.match(/[Ss](\d{1,2})[Ee]\d{1,2}/);

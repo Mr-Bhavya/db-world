@@ -14,6 +14,8 @@ import {
   Button,
   Tabs,
   Tab,
+  Tooltip,
+  useTheme,
 } from '@mui/material';
 import {
   CloseRounded,
@@ -39,6 +41,8 @@ import { formatBytes, formatSize, formatDurationMs, formatEta, formatSpeed } fro
 import { getJobDetails } from '../services/ingestionApi';
 import LogViewerDrawer from './LogViewerDrawer';
 import { resolveJobDetails } from './jobDetails';
+import { downloadJobReport, useJobReport } from './useJobReport';
+import { injectLogTheme } from '../utils/logTheme';
 
 function DetailCard({ icon: Icon, title, children, T, S }) {
   return (
@@ -68,6 +72,7 @@ function valueLabel(value) {
 
 export default function JobInfoDialog({ job, open, onClose }) {
   const T = useT();
+  const theme = useTheme();
   const S = adminSurface(T);
   const [tab, setTab] = useState('overview');
   const { data, isLoading, error, refetch } = useQuery({
@@ -76,6 +81,21 @@ export default function JobInfoDialog({ job, open, onClose }) {
     enabled: Boolean(open && job?.jobId),
     refetchInterval: query => open && !resolveJobDetails(query.state.data, job).terminal ? 5_000 : false,
   });
+  const report = useJobReport(job?.jobId, open);
+
+  const refresh = () => {
+    void refetch();
+    void report.refetch();
+  };
+
+  const downloadReport = () => {
+    try {
+      const html = injectLogTheme(report.data, { isDark: theme.palette.mode === 'dark', T, padding: 10 });
+      downloadJobReport(html, job.jobId);
+    } catch (error) {
+      notify.error(error?.message || 'Failed to download job report');
+    }
+  };
 
   const { live, params, transfer, terminal, isDownloading } = resolveJobDetails(data, job);
   const progress = live.progress || {};
@@ -104,28 +124,42 @@ export default function JobInfoDialog({ job, open, onClose }) {
     <SheetDialog open={open} onClose={onClose} fullWidth maxWidth="md"
       contentSx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
       PaperProps={{ sx: { bgcolor: S.card, backgroundImage: 'none', height: '85vh' } }}>
-      <DialogTitle sx={{ pr: 12, borderBottom: `1px solid ${S.divider}` }}>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <InfoOutlined sx={{ color: T.teal }} />
+      <DialogTitle sx={{ px: { xs: 1.5, sm: 3 }, py: 1.5, borderBottom: `1px solid ${S.divider}` }}>
+        <Stack direction="row" spacing={{ xs: 0.5, sm: 1 }} alignItems="center">
+          <InfoOutlined sx={{ color: T.teal, flexShrink: 0 }} />
           <Box minWidth={0} flex={1}>
             <Typography fontWeight={850} noWrap>Job details</Typography>
-            <Typography variant="caption" color="text.secondary" noWrap>{live.fileName || live.jobId}</Typography>
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+              {live.fileName || live.jobId}
+            </Typography>
           </Box>
-          <IconButton aria-label="Refresh job details" onClick={() => refetch()} disabled={isLoading}
-            sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
-            <RefreshRounded />
-          </IconButton>
-          {params.uri && (
-            <IconButton aria-label="Download source" onClick={() => window.open(params.uri, '_blank', 'noopener,noreferrer')}
-              sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
-              <DownloadRounded />
-            </IconButton>
-          )}
+          <Stack direction="row" spacing={0} flexShrink={0}>
+            <Tooltip title="Refresh job details and report">
+              <span>
+                <IconButton aria-label="Refresh job details and report" onClick={refresh}
+                  disabled={!job?.jobId || isLoading || report.isFetching}
+                  sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
+                  <RefreshRounded />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title={report.error ? 'Report unavailable. Refresh to retry.' : 'Download HTML report'}>
+              <span>
+                <IconButton aria-label="Download HTML report" onClick={downloadReport}
+                  disabled={!report.data || report.isFetching}
+                  sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
+                  <DownloadRounded />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Close">
+              <IconButton aria-label="Close job details" onClick={onClose}
+                sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
+                <CloseRounded />
+              </IconButton>
+            </Tooltip>
+          </Stack>
         </Stack>
-        <IconButton aria-label="Close job details" onClick={onClose}
-          sx={{ position: 'absolute', right: 10, top: 10, '&:hover': { bgcolor: S.cardHover } }}>
-          <CloseRounded />
-        </IconButton>
       </DialogTitle>
       <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Job details sections"
         sx={{ flexShrink: 0, '& .MuiTab-root.Mui-selected': { color: 'text.primary' } }}>

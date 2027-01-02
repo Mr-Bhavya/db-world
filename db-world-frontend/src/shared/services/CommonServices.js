@@ -623,7 +623,7 @@ class CommonServices {
       const fmtStr = (track, raw) => {
         const commercial = track?.formatCommercialIfAny ?? raw?.Format_Commercial_IfAny;
         const codec = track?.codecID ?? raw?.CodecID;
-        const base = commercial || track?.format;
+        const base = commercial || track?.format || raw?.Format;
         return codec ? `${base} (${codec})` : base ?? track?.format ?? null;
       };
 
@@ -642,15 +642,17 @@ class CommonServices {
             // (the download sheet's "34 files - 128 GB") can't add up "2.1 GB" strings.
             fileSizeBytes: Number(track?.fileSize ?? mediaFile?.fileSize) || null,
             duration: toSecs(track?.duration),
-            overallBitrate: bitrateToReadable(track?.overallBitRate),
-            format: track?.format,
+            overallBitrate: bitrateToReadable(track?.overallBitRate ?? raw?.OverallBitRate),
+            overallBitrateMode: track?.overallBitRateMode ?? raw?.OverallBitRate_Mode,
+            format: track?.format ?? raw?.Format,
             formatVersion: track?.formatVersion ?? raw?.Format_Version,
-            videoCount: track?.videoCount,
-            audioCount: track?.audioCount,
-            textCount: track?.textCount,
+            videoCount: track?.videoCount ?? raw?.VideoCount,
+            audioCount: track?.audioCount ?? raw?.AudioCount,
+            textCount: track?.textCount ?? raw?.TextCount,
             frameRate: track?.frameRate,
             encodedApplication: track?.encodedApplication ?? raw?.Encoded_Application,
             encodedLibrary: track?.encodedLibrary ?? raw?.Encoded_Library,
+            encodingSettings: track?.encodedLibrarySettings ?? raw?.Encoded_Library_Settings,
             isStreamable: track?.isStreamable === 'Yes' || raw?.IsStreamable === 'Yes',
             fastStart: ['MPEG-4', 'MP4', 'QuickTime'].includes(track?.format)
               && (track?.isStreamable === 'Yes' || raw?.IsStreamable === 'Yes'),
@@ -659,8 +661,8 @@ class CommonServices {
           const durSecs = toSecs(track?.duration);
 
           mediaDetails.video = {
-            resolution: (track?.width && track?.height)
-              ? `${track.width}x${track.height}`
+            resolution: ((track?.width ?? raw?.Width) && (track?.height ?? raw?.Height))
+              ? `${track?.width ?? raw.Width}x${track?.height ?? raw.Height}`
               : null,
             resolutionLabel: track?.resolutionLabel,
             displayWidth: track?.displayWidth,
@@ -670,23 +672,40 @@ class CommonServices {
             formatProfile: track?.formatProfile ?? raw?.Format_Profile,
             formatLevel: track?.formatLevel ?? raw?.Format_Level,
             formatTier: track?.formatTier ?? raw?.Format_Tier,
-            bitRate: track?.bitRate,
-            frameRate: track?.frameRate,
+            codecID: track?.codecID ?? raw?.CodecID,
+            bitRate: track?.bitRate ?? raw?.BitRate,
+            bitRateMode: track?.bitRateMode ?? raw?.BitRate_Mode,
+            maximumBitRate: track?.bitRateMaximum ?? raw?.BitRate_Maximum,
+            minimumBitRate: track?.bitRateMinimum ?? raw?.BitRate_Minimum,
+            frameRate: track?.frameRate ?? raw?.FrameRate,
             frameRateMode: track?.frameRateMode ?? raw?.FrameRate_Mode,
+            originalFrameRate: track?.frameRateOriginal ?? raw?.FrameRate_Original,
             frameCount: track?.frameCount ?? (raw?.FrameCount != null ? Number(raw.FrameCount) : null),
-            colorSpace: track?.colorSpace,
+            colorSpace: track?.colorSpace ?? raw?.ColorSpace,
+            colourRange: track?.colourRange ?? raw?.colour_range,
             chromaSubsampling: track?.chromaSubsampling ?? raw?.ChromaSubsampling,
-            bitDepth: track?.bitDepth,
+            bitDepth: track?.bitDepth ?? raw?.BitDepth,
             colourPrimaries: track?.colourPrimaries ?? raw?.colour_primaries,
             transferCharacteristics: track?.transferCharacteristics ?? raw?.transfer_characteristics,
             matrixCoefficients: track?.matrixCoefficients ?? raw?.matrix_coefficients,
-            size: bytesToReadable(track?.streamSize),
+            masteringDisplayPrimaries: track?.masteringDisplayColorPrimaries ?? raw?.MasteringDisplay_ColorPrimaries,
+            masteringDisplayLuminance: track?.masteringDisplayLuminance ?? raw?.MasteringDisplay_Luminance,
+            maxCLL: track?.maxCLL ?? raw?.MaxCLL,
+            maxFALL: track?.maxFALL ?? raw?.MaxFALL,
+            pixelAspectRatio: track?.pixelAspectRatio ?? raw?.PixelAspectRatio,
+            scanType: track?.scanType ?? raw?.ScanType,
+            scanOrder: track?.scanOrder ?? raw?.ScanOrder,
+            rotation: track?.rotation ?? raw?.Rotation,
+            compressionMode: track?.compressionMode ?? raw?.Compression_Mode,
+            encodedLibrary: track?.encodedLibrary ?? raw?.Encoded_Library,
+            encodingSettings: track?.encodedLibrarySettings ?? raw?.Encoded_Library_Settings,
+            size: bytesToReadable(track?.streamSize ?? raw?.StreamSize),
             duration: durSecs ? this.formatDuration(durSecs) : null,
-            hdrDetails: track?.hdrFormat
+            hdrDetails: (track?.hdrFormat ?? raw?.HDR_Format)
               ? [
-                track.hdrFormat,
+                track?.hdrFormat ?? raw?.HDR_Format,
                 track?.hdrFormatVersion ?? raw?.HDR_Format_Version,
-                track?.hdrFormatCompatibility,
+                track?.hdrFormatCompatibility ?? raw?.HDR_Format_Compatibility,
               ].filter(Boolean).join(' | ')
               : null,
           };
@@ -695,12 +714,21 @@ class CommonServices {
             language: this.getLanguageName(track?.language),
             title: track?.title,
             format: fmtStr(track, raw),
-            bitRate: bitrateToReadable(track?.bitRate),
-            channels: track?.channels,
+            codecID: track?.codecID ?? raw?.CodecID,
+            formatProfile: track?.formatProfile ?? raw?.Format_Profile,
+            bitRate: bitrateToReadable(track?.bitRate ?? raw?.BitRate),
+            bitRateMode: track?.bitRateMode ?? raw?.BitRate_Mode,
+            bitDepth: track?.bitDepth ?? raw?.BitDepth,
+            compressionMode: track?.compressionMode ?? raw?.Compression_Mode,
+            channels: track?.channels ?? raw?.Channels,
             channelLayout: track?.channelLayout ?? raw?.ChannelLayout,
-            samplingRate: track?.samplingRate,
+            samplingRate: track?.samplingRate ?? raw?.SamplingRate,
+            delay: track?.delay ?? raw?.Delay,
+            defaultFlag: track?.defaultTrack ?? track?.defaultFlag ?? raw?.Default,
+            forced: track?.forced ?? raw?.Forced,
+            encodedLibrary: track?.encodedLibrary ?? raw?.Encoded_Library,
             duration: toSecs(track?.duration),
-            size: track?.streamSize ? bytesToReadable(track.streamSize) : null,
+            size: bytesToReadable(track?.streamSize ?? raw?.StreamSize),
           });
         } else if (type === 'Text') {
           mediaDetails.subtitle.push({
@@ -708,11 +736,12 @@ class CommonServices {
             title: track?.title,
             format: fmtStr(track, raw),
             codecID: track?.codecID ?? raw?.CodecID,
-            bitRate: bitrateToReadable(track?.bitRate),
+            bitRate: bitrateToReadable(track?.bitRate ?? raw?.BitRate),
             frameCount: track?.frameCount ?? (raw?.FrameCount != null ? Number(raw.FrameCount) : null),
             duration: toSecs(track?.duration),
-            forced: track?.forced,
-            defaultFlag: track?.defaultTrack ?? track?.defaultFlag,
+            size: bytesToReadable(track?.streamSize ?? raw?.StreamSize),
+            forced: track?.forced ?? raw?.Forced,
+            defaultFlag: track?.defaultTrack ?? track?.defaultFlag ?? raw?.Default,
           });
         }
       });

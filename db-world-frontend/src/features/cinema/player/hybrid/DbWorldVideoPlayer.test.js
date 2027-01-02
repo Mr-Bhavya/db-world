@@ -40,8 +40,40 @@ describe('web player track metadata fallback', () => {
         textTracks: [{ id: 0, language: 'English', defaultFlag: 'No' }], curAudio: -1, curText: -1,
       }));
       expect(markup).toContain('Default');
-      expect(markup).toContain('>No</span>');
-      expect(markup).not.toContain('>Forced</span>');
+      expect(markup).toContain('>No</dd>');
+      expect(markup).not.toContain('>Forced</dt>');
+    });
+
+    it('preserves complete matched metadata when runtime audio ordering differs', () => {
+      const info = {
+        video: { resolution: '3840x2160', colourPrimaries: 'BT.2020', maxCLL: 1000 },
+        audio: [
+          { language: 'Hindi', format: 'AAC', bitDepth: 24 },
+          { language: 'English', format: 'AAC', bitDepth: 16 },
+        ],
+        technicalInfo: { audioSources: [{ track: 1, platforms: ['JHS'] }, { track: 2, platforms: ['AMAZON'] }] },
+      };
+      const markup = renderToStaticMarkup(React.createElement(MediaInfoContent, {
+        variants: [], info,
+        audioTracks: [{ id: 9, language: 'English', format: 'AAC' }],
+        textTracks: [], curAudio: 9, curText: -1,
+      }));
+      const first = markup.slice(markup.indexOf('Audio 1 (PLAYING)'), markup.indexOf('Audio 2'));
+      expect(first).toContain('AMAZON');
+      expect(first).toContain('16 bits');
+      expect(first).not.toContain('JHS');
+      expect(markup).toContain('24 bits');
+      expect(markup).toContain('Color and HDR');
+      expect(markup).toContain('1000 cd/m2');
+    });
+
+    it('does not infer SDR from a variant with no dynamic-range metadata', () => {
+      const markup = renderToStaticMarkup(React.createElement(MediaInfoContent, {
+        variants: [{ mediaFileId: 'file', resolution: '1920x1080', codec: 'HEVC' }],
+        curQualityId: 'file', audioTracks: [], textTracks: [],
+      }));
+      expect(markup).toContain('Full HD');
+      expect(markup).not.toContain('SDR');
     });
   });
 

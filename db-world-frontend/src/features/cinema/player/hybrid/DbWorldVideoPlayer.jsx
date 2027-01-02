@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState, useCallback, useContext, useMemo } 
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import CircularProgress from '@mui/material/CircularProgress';
+import Box from '@mui/material/Box';
 import PlayArrowIcon     from '@mui/icons-material/PlayArrow';
 import PauseIcon         from '@mui/icons-material/Pause';
 import Replay10Icon      from '@mui/icons-material/Replay10';
@@ -36,7 +37,10 @@ import { FixedSizeList } from 'react-window';
 import { createPlayerAdapter } from './playerAdapter';
 import { usePlayerReporting } from './usePlayerReporting';
 import { isNativePlayerEnabled } from './nativePlayerFlag';
-import { videoSpecs, fileSpecs, sourceSpecs, audioSourceLabel, audioMetadataIndices, techBadges, qualityLabel, variantDetail, mbps } from './mediaSpecs';
+import { audioMetadataIndices, techBadges, qualityLabel, variantDetail } from './mediaSpecs';
+import MediaInfoDetails, { mediaInfoSections } from '../../media/MediaInfoDetails';
+import { darkTokens } from '@shared/theme';
+import { getAudioChannelLabel } from '../../media/helpers';
 import { tmdbImg } from '../../api/cinemaApi';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];   // Netflix-style set
@@ -1779,17 +1783,11 @@ export default function DbWorldVideoPlayer({
       </Sheet>
 
       {/* Media info — read-only details of the current video/audio/subtitle tracks. */}
-      <Sheet open={infoOpen} hasHover={hasHover} pos={infoPos}
-        title={live ? 'Channel info' : 'Media info'} desktopHeader onClose={() => setInfoOpen(false)}
-        panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}>
-        {live ? (
-          <LiveInfoContent title={title} info={liveInfo} />
-        ) : (
-          <MediaInfoContent
-            variants={variants} curQualityId={curQualityId} info={activeInfo}
-            audioTracks={audioTracks} textTracks={textTracks} curAudio={curAudio} curText={curText} />
-        )}
-      </Sheet>
+      <PlayerMediaInfoSheet open={infoOpen} hasHover={hasHover} pos={infoPos}
+        live={live} title={title} liveInfo={liveInfo} onClose={() => setInfoOpen(false)}
+        panelHandlers={{ onMouseEnter: cancelMenuClose, onMouseLeave: scheduleMenuClose }}
+        variants={variants} curQualityId={curQualityId} info={activeInfo}
+        audioTracks={audioTracks} textTracks={textTracks} curAudio={curAudio} curText={curText} />
       </>)}
     </div>
     </ScaleCtx.Provider>
@@ -2118,7 +2116,7 @@ function Sheet({
   open, hasHover, pos, title, onClose,
   mobileFull = false, desktopHeader = false,
   desktopPad = '8px 0', desktopMaxH = '60vh',
-  panelHandlers = {}, children,
+  panelHandlers = {}, contentLabel, children,
 }) {
   const scale = useContext(ScaleCtx);
   const reduce = useReducedMotion();
@@ -2135,6 +2133,7 @@ function Sheet({
         };
     return (
       <div className="dbw-scroll" {...panelHandlers} onClick={(e) => e.stopPropagation()}
+        role={contentLabel ? 'region' : undefined} aria-label={contentLabel} tabIndex={contentLabel ? 0 : undefined}
         style={{ position: 'absolute',
           left: pos.left, width: pos.width,
           ...(pos.top != null ? { top: pos.top } : { bottom: pos.bottom }),
@@ -2184,7 +2183,8 @@ function Sheet({
         </div>
         <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', flexShrink: 0 }} />
         {/* body — full-width sheet, but readable content is capped + centered */}
-        <div className="dbw-noscroll" style={{ overflowY: 'auto', overflowX: 'hidden', flex: 1,
+        <div className="dbw-noscroll" role={contentLabel ? 'region' : undefined} aria-label={contentLabel}
+          tabIndex={contentLabel ? 0 : undefined} style={{ overflowY: 'auto', overflowX: 'hidden', flex: 1,
           padding: '6px 0 14px', WebkitOverflowScrolling: 'touch' }}>
           <div style={{ maxWidth: 720, margin: '0 auto', width: '100%' }}>{children}</div>
         </div>
@@ -2309,139 +2309,70 @@ function SpecBadges({ badges, scale }) {
   );
 }
 
-// One key/value line in the Media-info panel.
-function InfoKV({ k, v }) {
-  const scale = useContext(ScaleCtx);
+export function PlayerMediaInfoSheet({ open, onClose, hasHover, pos, panelHandlers, live, title, liveInfo, ...mediaProps }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'baseline',
-      padding: `${Math.round(3 * scale)}px ${Math.round(14 * scale)}px`, fontSize: Math.round(13 * scale) }}>
-      <span style={{ color: '#9aa0a6', flexShrink: 0 }}>{k}</span>
-      <span style={{ color: '#e6e8ea', textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{v}</span>
-    </div>
-  );
-}
-// Section heading (teal, uppercase) + optional count.
-function InfoSectionTitle({ label, count }) {
-  const scale = useContext(ScaleCtx);
-  return (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: `${Math.round(4 * scale)}px ${Math.round(16 * scale)}px ${Math.round(2 * scale)}px`,
-      fontSize: Math.round(11.5 * scale), fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', color: '#7fd4ca' }}>
-      <span>{label}</span>
-      {count != null && <span style={{ color: '#6b7075', fontWeight: 600, letterSpacing: 0 }}>{count}</span>}
-    </div>
-  );
-}
-// Thin rule between sections.
-function InfoDivider() {
-  const scale = useContext(ScaleCtx);
-  return <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: `${Math.round(8 * scale)}px ${Math.round(16 * scale)}px` }} />;
-}
-// A rounded card grouping one track's details; teal-tinted + "PLAYING" badge when active.
-function InfoCard({ name, playing, rows }) {
-  const scale = useContext(ScaleCtx);
-  return (
-    <div style={{ margin: `${Math.round(6 * scale)}px ${Math.round(14 * scale)}px`, borderRadius: 10, overflow: 'hidden',
-      background: playing ? 'rgba(13,148,136,0.12)' : 'rgba(255,255,255,0.04)',
-      border: `1px solid ${playing ? 'rgba(13,148,136,0.42)' : 'rgba(255,255,255,0.08)'}` }}>
-      {name != null && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-          padding: `${Math.round(8 * scale)}px ${Math.round(14 * scale)}px`,
-          borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-          <span style={{ fontWeight: 700, fontSize: Math.round(14 * scale), color: playing ? TEAL : '#fff',
-            minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.35 }}>{name}</span>
-          {playing && (
-            <span style={{ flexShrink: 0, fontSize: Math.round(9.5 * scale), fontWeight: 800, letterSpacing: 0.6, color: TEAL,
-              border: `1px solid ${TEAL}`, borderRadius: 999, padding: `${Math.round(2 * scale)}px ${Math.round(7 * scale)}px` }}>PLAYING</span>
-          )}
-        </div>
-      )}
-      <div style={{ padding: `${Math.round(5 * scale)}px 0` }}>
-        {rows.map(([k, v]) => <InfoKV key={k} k={k} v={v} />)}
-      </div>
-    </div>
-  );
-}
-
-function SourceOverviewCards({ info }) {
-  const rows = sourceSpecs(info);
-  if (!rows.length) return null;
-  return (
-    <>
-      <InfoSectionTitle label="Source" />
-      <InfoCard rows={rows} />
-      <InfoDivider />
-    </>
+    <Sheet open={open} hasHover={hasHover} pos={pos} title={live ? 'Channel info' : 'Media info'}
+      desktopHeader onClose={onClose} panelHandlers={panelHandlers} contentLabel="Player media information">
+      {live ? <LiveInfoContent title={title} info={liveInfo} /> : <MediaInfoContent {...mediaProps} />}
+    </Sheet>
   );
 }
 
 // Read-only details of the current video + all audio/subtitle tracks (the currently
 // playing one flagged). Doubles as a diagnostic: shows whether a subtitle is actually
 // selected and its format.
-export function MediaInfoContent({ variants, curQualityId, audioTracks, textTracks, curAudio, curText, info }) {
+export function MediaInfoContent({ variants = [], curQualityId, audioTracks = [], textTracks = [], curAudio, curText, info }) {
   const scale = useContext(ScaleCtx);
   const cur = variants.find(v => v.mediaFileId === curQualityId) || variants[0] || null;
-  // Full MediaInfo when the resolve carried it; otherwise the variant descriptor is
-  // all we know, which is the tier/codec/HDR the quality menu already shows.
-  const video = videoSpecs(info);
-  const file  = fileSpecs(info);
-  const videoRows = video.length ? video : (cur ? [
-    ['Resolution', cur.resolution ? `${cur.resolution.replace('x', ' × ')} (${cur.label})` : (cur.label || '—')],
-    ...(cur.codec ? [['Codec', cur.codec]] : []),
-    ...(cur.depth ? [['Bit depth', `${cur.depth}-bit`]] : []),
-    ['Dynamic range', (cur.hdr && cur.hdr.length) ? cur.hdr.join(', ') : 'SDR'],
-    ...(mbps(cur.bitRate) ? [['Bitrate', mbps(cur.bitRate)]] : []),
-  ] : []);
-  return (
-    <div style={{ paddingBottom: Math.round(10 * scale) }}>
-      {videoRows.length > 0 && (
-        <>
-          <InfoSectionTitle label="Video" />
-          <InfoCard rows={videoRows} />
-          <InfoDivider />
-        </>
-      )}
-
-      {file.length > 0 && (
-        <>
-          <InfoSectionTitle label="File" />
-          <InfoCard rows={file} />
-          <InfoDivider />
-        </>
-      )}
-      <SourceOverviewCards info={info} />
-
-      <InfoSectionTitle label="Audio" count={audioTracks.length} />
-      {audioTracks.length ? audioTracks.map(t => (
-        <InfoCard key={t.id} playing={t.id === curAudio}
-          name={t.language || t.title || `Audio ${(Number(t.id) || 0) + 1}`}
-          rows={[
-            ...(t.sourceTrackIndex != null && audioSourceLabel(info, t.sourceTrackIndex)
-              ? [['Source', audioSourceLabel(info, t.sourceTrackIndex)]] : []),
-            ['Format', audioCodecFull(t)],
-            ...(chLayoutFull(t) ? [['Channels', chLayoutFull(t)]] : []),
-            ...(bitrateText(t) ? [['Bitrate', bitrateText(t)]] : []),
-            ...(sampleRateLabel(t) ? [['Sample rate', sampleRateLabel(t)]] : []),
-          ]} />
-      )) : <SheetEmpty>No audio tracks</SheetEmpty>}
-
-      <InfoDivider />
-
-      <InfoSectionTitle label="Subtitles" count={textTracks.length} />
-      {textTracks.length > 0 && curText < 0 && (
-        <div style={{ padding: `${Math.round(2 * scale)}px ${Math.round(16 * scale)}px ${Math.round(4 * scale)}px`,
-          color: '#9aa0a6', fontSize: Math.round(12.5 * scale) }}>Currently off</div>
-      )}
-      {textTracks.length ? textTracks.map(t => (
-        <InfoCard key={t.id} playing={t.id === curText}
-          name={t.language || t.title || `Subtitle ${(Number(t.id) || 0) + 1}`}
-          rows={[
-            ['Format', subFormat(t) || t.format || 'Unknown'],
-            ...(t.forced != null ? [['Forced', isForced(t) ? 'Yes' : 'No']] : []),
-            ...(t.defaultFlag != null ? [['Default', flagEnabled(t.defaultFlag) ? 'Yes' : 'No']] : []),
-          ]} />
-      )) : <SheetEmpty>No subtitles</SheetEmpty>}
-    </div>
-  );
+  const file = { ...info, video: info?.video || (cur ? {
+    resolution: cur.resolution, format: cur.codec, bitDepth: cur.depth,
+    hdrDetails: cur.hdr?.join(', '), bitRate: cur.bitRate,
+  } : undefined) };
+  const persisted = mediaInfoSections(file);
+  const trackSections = (runtime, metadata, prefix, selected) => {
+    const languageMatches = audioMetadataIndices(runtime, metadata);
+    const used = new Set();
+    const sections = runtime.map((track, index) => {
+      const candidate = track.sourceTrackIndex ?? languageMatches[index];
+      const matched = Number.isInteger(candidate) && candidate >= 0 && candidate < metadata.length && !used.has(candidate);
+      if (matched) used.add(candidate);
+      const stored = matched ? persisted.find(section => section.title === `${prefix} ${candidate + 1}`)?.rows || [] : [];
+      const rows = new Map(stored);
+      if (track.language) rows.set('Language', track.language);
+      if (prefix === 'Audio') {
+        rows.set('Codec', audioCodecFull(track));
+        if (getAudioChannelLabel(track) || chLayoutFull(track)) rows.set('Channels', getAudioChannelLabel(track) || chLayoutFull(track));
+        if (bitrateText(track)) rows.set('Bitrate', bitrateText(track));
+        if (sampleRateLabel(track)) rows.set('Sample rate', sampleRateLabel(track));
+      } else {
+        rows.set('Format', subFormat(track) || track.format || 'Unknown');
+        if (track.forced != null) rows.set('Forced', isForced(track) ? 'Yes' : 'No');
+        if (track.defaultFlag != null) rows.set('Default', flagEnabled(track.defaultFlag) ? 'Yes' : 'No');
+      }
+      return { title: `${prefix} ${index + 1}`, rows: [...rows],
+        status: track.id === selected ? 'PLAYING' : undefined,
+        note: prefix === 'Subtitle' && selected < 0 && index === 0 ? 'Currently off' : undefined };
+    });
+    metadata.forEach((track, index) => {
+      if (!used.has(index)) {
+        const stored = persisted.find(section => section.title === `${prefix} ${index + 1}`);
+        if (stored) sections.push({ ...stored, title: `${prefix} ${sections.length + 1}` });
+      }
+    });
+    return sections;
+  };
+  const sections = [
+    ...persisted.filter(section => ['General', 'Video'].includes(section.title)),
+    ...trackSections(audioTracks, info?.audio || [], 'Audio', curAudio),
+    ...trackSections(textTracks, info?.subtitle || [], 'Subtitle', curText),
+  ];
+  const overviewFile = { ...file,
+    audio: audioTracks.length ? audioTracks : info?.audio || [],
+    subtitle: textTracks.length ? textTracks.map(track => ({ ...track, format: subFormat(track) || track.format })) : info?.subtitle || [],
+  };
+  return <Box sx={{ px: 2, py: 1 }}>
+    <MediaInfoDetails file={overviewFile} sections={sections} tokens={darkTokens} scale={scale} />
+  </Box>;
 }
 
 // Netflix-style episode rows: still thumbnail + title + runtime + 2-line synopsis,

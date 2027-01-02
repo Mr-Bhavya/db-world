@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   Box,
   Button,
   Chip,
-  Collapse,
   CircularProgress,
   Dialog,
   Drawer,
@@ -20,9 +19,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import DoneRoundedIcon from '@mui/icons-material/DoneRounded';
-import AudioFileRoundedIcon from '@mui/icons-material/AudioFileRounded';
-import SubtitlesRoundedIcon from '@mui/icons-material/SubtitlesRounded';
-import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 
 import { useT } from '@shared/theme/ThemeContext';
 import { notify } from '@shared/notify';
@@ -38,11 +35,12 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { motion } from 'framer-motion';
 import { RequestPill, CoveredNote } from './shared/requestControls';
 import { coveringRequest, requestScopeKey } from '../../utils/requestScope';
-import { getCodec, getHdrTags, getQuality, qualityRank } from '../../media/helpers';
+import { getAudioChannelLabel, getQuality, qualityRank } from '../../media/helpers';
 import { QUALITY_META } from '../../media/constants';
 import { pickAutoQuality } from '../../media/pickAutoQuality';
 import { episodeRefOf } from '../../utils/episodeUtils';
-import { fileSpecs, videoSpecs } from '../../player/hybrid/mediaSpecs';
+import MediaInfoDialog from './MediaInfoDialog';
+import TechBadgeRow from './shared/TechBadgeRow';
 
 const DbWorldDownload = registerPlugin('DbWorldDownload');
 
@@ -58,7 +56,7 @@ const fmtDuration = (secs) => {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 };
 
-/** Total size of a file list. Needs raw bytes — the formatted "2.1 GB" can't be summed. */
+/** Total size of a file list needs raw bytes; the formatted "2.1 GB" can't be summed. */
 const fmtTotalSize = (files) => {
   const bytes = (files ?? []).reduce((sum, f) => sum + (Number(f?.general?.fileSizeBytes) || 0), 0);
   if (bytes <= 0) return null;
@@ -66,7 +64,7 @@ const fmtTotalSize = (files) => {
   return `${value} ${suffix}`;
 };
 
-/** `E05`, or `SP05` for a special — the same plate language the Episodes section uses. */
+/** `E05`, or `SP05` for a special, matches the Episodes section. */
 const episodePlate = (ref) =>
   ref ? `${ref.season === 0 ? 'SP' : 'E'}${String(ref.episode).padStart(2, '0')}` : null;
 
@@ -77,7 +75,7 @@ const seasonLabel = (season) => (season === 0 ? 'Specials' : `Season ${season}`)
  *
  * The download TTL is a live server setting, so hardcoding a number here would drift.
  * nginx's secure_link puts the expiry in the query string, which makes the URL its own
- * source of truth — and a blank result (signing disabled) correctly promises nothing.
+ * source of truth, and a blank result (signing disabled) correctly promises nothing.
  */
 function expiryHint(url) {
   try {
@@ -94,7 +92,7 @@ function expiryHint(url) {
 
 /* ── episode header ─────────────────────────────────────────────────────── */
 
-/** `Episode 3` / `Special 2` — the sheet's own title when opened from a row. */
+/** `Episode 3` / `Special 2`: the sheet's own title when opened from a row. */
 const episodeHeading = (ep) =>
   (ep?.seasonNumber === 0 ? `Special ${ep?.episodeNumber}` : `Episode ${ep?.episodeNumber}`);
 
@@ -111,6 +109,7 @@ const episodeHeading = (ep) =>
  */
 function EpisodeHeader({ ep, onPlay, onRequest, requests }) {
   const T = useT();
+  const theme = useTheme();
   const meta = ep?.tmdb;
   const rating = meta?.voteAverage > 0 ? Math.round(meta.voteAverage * 10) / 10 : null;
   const votes = meta?.voteCount > 0 ? meta.voteCount : null;
@@ -130,6 +129,7 @@ function EpisodeHeader({ ep, onPlay, onRequest, requests }) {
   return (
     <Box sx={{
       px: { xs: 2, sm: 2.5 }, py: 1.75,
+      flexShrink: 0,
       borderBottom: `1px solid ${alpha(T.text, 0.06)}`,
     }}>
       <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>
@@ -138,12 +138,12 @@ function EpisodeHeader({ ep, onPlay, onRequest, requests }) {
             component="img"
             src={tmdbImg(meta.stillPath, 'w300')}
             srcSet={tmdbSrcSet(meta.stillPath, { min: 185, max: 500 })}
-            sizes="132px"
+            sizes={theme.spacing(16.5)}
             alt=""
             loading="lazy"
             decoding="async"
             sx={{
-              width: 132, aspectRatio: '16/9', flexShrink: 0,
+              width: theme.spacing(16.5), aspectRatio: '16/9', flexShrink: 0,
               objectFit: 'cover', borderRadius: 1.5, display: 'block',
               border: `1px solid ${alpha(T.text, 0.08)}`,
             }}
@@ -161,7 +161,7 @@ function EpisodeHeader({ ep, onPlay, onRequest, requests }) {
           }}>
             {rating != null && (
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-                <StarIcon sx={{ fontSize: 12, color: '#fbbf24' }} />
+                <StarIcon sx={{ fontSize: 12, color: T.warning }} />
                 <span>{rating}</span>
                 {/* A score with no sample size behind it is not worth much; TMDB
                     sends the count and nothing was showing it. */}
@@ -189,7 +189,7 @@ function EpisodeHeader({ ep, onPlay, onRequest, requests }) {
             sx={{
               display: 'inline-flex', alignItems: 'center', gap: 0.6,
               border: 'none', borderRadius: 999, cursor: 'pointer',
-              bgcolor: T.teal, color: '#fff',
+              bgcolor: T.actionPrimary, color: T.actionOnPrimary,
               px: 2, py: 0.75, fontWeight: 800, fontSize: '0.78rem',
               '&:hover': { filter: 'brightness(1.12)' },
               '&:focus-visible': { outline: `3px solid ${T.teal}`, outlineOffset: 2 },
@@ -222,13 +222,9 @@ function FileRow({ file, recommended, poster, title, plate }) {
   const [done, setDone] = useState(false);
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const detailsId = React.useId();
   const busy = busyDownload || busyCopy;
 
   const quality = getQuality(file?.video ?? {}, file?.general?.fileName);
-  const codec = getCodec(file?.video?.format);
-  const hdr = getHdrTags(file?.video?.hdrDetails, file?.general?.fileName);
-  const meta = QUALITY_META[quality] ?? QUALITY_META.Unknown;
 
   const bits = [
     file?.general?.fileSize,
@@ -241,26 +237,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
   const version = file?.general?.fileName?.match(/(?: - v|\.v)(\d+)\.[^.]+$/i)?.[1];
   const source = file?.technicalInfo?.videoSource;
   const videoClaim = [...(file?.technicalInfo?.videoPlatforms ?? []), source].filter(Boolean).join(' ');
-  const description = [quality !== 'Unknown' ? meta.label : 'Quality not reported', codec,
-    file?.video?.bitDepth > 8 ? `${file.video.bitDepth}-bit` : null, videoClaim || null,
-    version ? `Version ${version}` : null].filter(Boolean).join(' · ');
-  const details = [
-    ['Filename', file?.general?.fileName || 'Not reported'],
-    ...videoSpecs(file),
-    ...fileSpecs(file).filter(([label]) => !['Size', 'Duration'].includes(label)),
-    ...audio.map((track, index) => [`Audio ${index + 1}`, [
-      track.language || 'Unknown language', track.format, track.channels ? `${track.channels}ch` : null,
-      track.bitRate, track.title,
-    ].filter(Boolean).join(' · ')]),
-    ...audio.map((_, index) => {
-      const claim = audioSources.get(index + 1);
-      return [`Audio ${index + 1} source`, [...(claim?.platforms ?? []), claim?.source].filter(Boolean).join(' · ')];
-    }).filter(([, value]) => value),
-    ...subs.map((track, index) => [`Subtitle ${index + 1}`, [
-      track.language || 'Unknown language', track.format, track.title,
-      String(track.forced).toLowerCase() === 'yes' || track.forced === true ? 'Forced' : null,
-    ].filter(Boolean).join(' · ')]),
-  ];
+  const description = [videoClaim || null, version ? `Version ${version}` : null].filter(Boolean).join(' | ');
 
   const download = async () => {
     if (busy) return;
@@ -298,7 +275,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
   /**
    * Copy the direct link. This is what the download TTL is generous for: pasting into
    * aria2/idm on another machine, or into a TV that can't run the app. Goes through
-   * CommonServices.handleCopy for its fallback chain — `navigator.clipboard` doesn't
+   * CommonServices.handleCopy for its fallback chain; `navigator.clipboard` doesn't
    * exist on an insecure origin, which is exactly how the LAN dev build is served.
    */
   const copyLink = async () => {
@@ -313,7 +290,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
       if (!success) throw new Error('Copy failed');
 
       const validFor = expiryHint(cdnUrl);
-      notify.success(validFor ? `Link copied — valid for about ${validFor}.` : 'Link copied.');
+      notify.success(validFor ? `Link copied: valid for about ${validFor}.` : 'Link copied.');
       haptic.light();
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
@@ -327,108 +304,69 @@ function FileRow({ file, recommended, poster, title, plate }) {
   return (
     <Box
       sx={{
-        display: 'flex', alignItems: 'flex-start', gap: { xs: 1, sm: 1.5 },
-        p: { xs: 1.25, sm: 1.5 }, borderRadius: 2,
-        border: `1px solid ${recommended ? alpha(T.teal, 0.35) : 'transparent'}`,
-        bgcolor: recommended ? alpha(T.teal, 0.08) : 'transparent',
-        transition: 'background-color .16s',
-        '&:hover': { bgcolor: recommended ? alpha(T.teal, 0.14) : alpha(T.text, 0.05) },
+        p: 2, borderRadius: 2, border: 1, borderColor: recommended ? T.teal : T.border,
       }}
     >
-      {/* Episode plate. Solid, tabular figures — it's the thing the eye scans down. */}
-      {plate && (
-        <Box sx={{
-          flexShrink: 0, alignSelf: 'flex-start', mt: 0.25,
-          px: 0.85, py: 0.35, borderRadius: 1,
-          bgcolor: alpha(T.text, 0.1),
-          border: `1px solid ${alpha(T.text, 0.16)}`,
-        }}>
-          <Typography sx={{
-            color: T.text, fontWeight: 900, lineHeight: 1, fontSize: '0.7rem',
-            letterSpacing: 0.4, fontVariantNumeric: 'tabular-nums',
-          }}>
-            {plate}
-          </Typography>
-        </Box>
-      )}
-
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{
+      {/* Episode plate: solid, tabular figures for scanning. */}
+      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
+        {plate && <Typography variant="body2" sx={{ color: T.text, fontWeight: 700 }}>{plate}</Typography>}
+        <Typography variant="body1" sx={{ color: T.text, fontWeight: 700, flex: 1 }}>
+          {bits.join(' | ') || 'File details'}
+        </Typography>
+        {recommended && <Typography variant="caption" sx={{ color: T.actionOnPrimary, bgcolor: T.actionPrimary,
+          fontWeight: 600, borderRadius: 8, px: 1, py: 0.5 }}>
+          Recommended
+        </Typography>}
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        {description && <Typography sx={{
           color: T.text, fontWeight: 600, fontSize: { xs: '0.78rem', sm: '0.82rem' },
           overflowWrap: 'anywhere',
         }}>
           {description}
-        </Typography>
-
-        {(hdr.length > 0 || recommended) && <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center', mt: 0.5 }}>
-          {hdr.map((h) => (
-            <Chip key={h} label={h} size="small" sx={{
-              height: 19, fontSize: '0.6rem', fontWeight: 800,
-              bgcolor: alpha('#f59e0b', 0.2), color: '#fbbf24',
-              border: `1px solid ${alpha('#f59e0b', 0.4)}`,
-              '& .MuiChip-label': { px: 0.7 },
-            }} />
-          ))}
-          {recommended && (
-            <Chip label="BEST FOR YOU" size="small" sx={{
-              height: 19, fontSize: '0.58rem', fontWeight: 800, letterSpacing: 0.5,
-              bgcolor: alpha(T.teal, 0.2), color: T.teal,
-              border: `1px solid ${alpha(T.teal, 0.42)}`,
-              '& .MuiChip-label': { px: 0.7 },
-            }} />
-          )}
-        </Box>}
-
-        {bits.length > 0 && (
-          <Typography sx={{ color: T.textFaint, fontSize: '0.7rem', fontWeight: 500, mt: 0.75 }}>
-            {bits.join('  ·  ')}
-          </Typography>
-        )}
+        </Typography>}
+        <TechBadgeRow files={[file]} layout="download" sx={{ mt: 1.5 }} />
 
         {(audio.length > 0 || subs.length > 0) && (
-          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
+          <Box component="dl" sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 0.35fr) minmax(0, 1fr)',
+            columnGap: 1.5, rowGap: 0.5, mt: 1.5, mb: 0 }}>
             {audio.length > 0 && (
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
-                <AudioFileRoundedIcon aria-hidden sx={{ fontSize: 16, color: T.textMuted }} />
-                <Typography variant="caption" sx={{ color: T.textMuted, overflowWrap: 'anywhere' }}>
+              <>
+                <Typography component="dt" variant="body2" sx={{ color: T.textMuted }}>Audio</Typography>
+                <Typography component="dd" variant="body2" sx={{ m: 0, color: T.text, overflowWrap: 'anywhere' }}>
                   {[...new Set(audio.map((track, index) => {
                     const providers = audioSources.get(index + 1)?.platforms ?? [];
-                    return `${track.language || 'Unknown language'}${providers.length ? ` (${providers.join(', ')})` : ''}`;
+                    const channels = getAudioChannelLabel(track);
+                    return [track.language || 'Unknown language', channels,
+                      providers.length ? providers.join(', ') : null].filter(Boolean).join(' | ');
                   }))].join(', ')}
                 </Typography>
-              </Box>
+              </>
             )}
             {subs.length > 0 && (
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
-                <SubtitlesRoundedIcon aria-hidden sx={{ fontSize: 16, color: T.textMuted }} />
-                <Typography variant="caption" sx={{ color: T.textMuted, overflowWrap: 'anywhere' }}>
-                  Subtitles: {[...new Set(subs.map(track => track.language || 'Unknown language'))].join(', ')}
+              <>
+                <Typography component="dt" variant="body2" sx={{ color: T.textMuted }}>Subtitles</Typography>
+                <Typography component="dd" variant="body2" sx={{ m: 0, color: T.text, overflowWrap: 'anywhere' }}>
+                  {[...new Set(subs.map(track => track.language || 'Unknown language'))].join(', ')}
                 </Typography>
-              </Box>
+              </>
             )}
           </Box>
         )}
-        <Button size="small" aria-expanded={detailsOpen} aria-controls={detailsId}
-          onClick={() => setDetailsOpen(open => !open)}
-          endIcon={<ExpandMoreRoundedIcon sx={{ transform: detailsOpen ? 'rotate(180deg)' : 'none' }} />}
-          sx={{ color: T.textMuted, textTransform: 'none', mt: 0.25, px: 0, minHeight: theme.spacing(5) }}>
-          {detailsOpen ? 'Hide file details' : 'File details'}
-        </Button>
-        <Collapse in={detailsOpen}>
-          <Box id={detailsId} component="dl" sx={{ m: 0, mt: 1 }}>
-            {details.map(([label, value]) => (
-              <Box key={label} sx={{ mb: 1 }}>
-                <Typography component="dt" variant="caption" sx={{ color: T.textMuted }}>{label}</Typography>
-                <Typography component="dd" variant="body2" sx={{ m: 0, color: T.text, overflowWrap: 'anywhere' }}>{value}</Typography>
-              </Box>
-            ))}
-          </Box>
-        </Collapse>
       </Box>
 
       {/* Two explicit actions instead of one row-wide click target: copying a link and
           starting a download are different enough that a stray tap shouldn't pick one. */}
-      <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, pt: 1.5, mt: 1.5, borderTop: 1, borderColor: T.border }}>
+        <Tooltip title="Media info" placement="top">
+          <IconButton onClick={() => setDetailsOpen(true)}
+            aria-label={`Media info for ${file?.general?.fileName ?? 'file'}`}
+            sx={{ width: theme.spacing(5.5), height: theme.spacing(5.5), color: T.textMuted, bgcolor: T.mediaSheetBg,
+              '&:hover': { bgcolor: T.mediaSheetBg, color: T.text },
+              '&.Mui-focusVisible': { outline: `${theme.spacing(0.25)} solid ${T.tealHover}`, outlineOffset: theme.spacing(0.25) } }}>
+            <InfoOutlinedIcon sx={{ fontSize: 20 }} />
+          </IconButton>
+        </Tooltip>
         <Tooltip title="Copy direct link" placement="top">
           <IconButton
             onClick={copyLink}
@@ -436,10 +374,10 @@ function FileRow({ file, recommended, poster, title, plate }) {
             aria-label={`Copy link to ${file?.general?.fileName ?? 'file'}`}
             sx={{
               width: theme.spacing(5.5), height: theme.spacing(5.5),
-              color: copied ? '#4ade80' : T.textMuted,
-              bgcolor: copied ? alpha('#22c55e', 0.14) : 'transparent',
-              border: `1px solid ${copied ? alpha('#22c55e', 0.4) : alpha(T.text, 0.12)}`,
-              '&:hover': { bgcolor: alpha(T.text, 0.08), color: T.text },
+              color: copied ? T.success : T.textMuted,
+              bgcolor: T.mediaSheetBg,
+              '&:hover': { bgcolor: T.mediaSheetBg, color: T.text },
+              '&.Mui-focusVisible': { outline: `${theme.spacing(0.25)} solid ${T.tealHover}`, outlineOffset: theme.spacing(0.25) },
             }}
           >
             {busyCopy
@@ -451,27 +389,29 @@ function FileRow({ file, recommended, poster, title, plate }) {
         </Tooltip>
 
         <Tooltip title="Download" placement="top">
-          <IconButton
+          <Button
             onClick={download}
             disabled={busy}
             aria-label={`Download ${quality} ${file?.general?.fileName ?? ''}`}
             sx={{
-              width: theme.spacing(5.5), height: theme.spacing(5.5),
-              bgcolor: done ? alpha('#22c55e', 0.18) : alpha(T.text, 0.08),
-              border: `1px solid ${done ? alpha('#22c55e', 0.45) : alpha(T.text, 0.14)}`,
-              color: done ? '#4ade80' : T.text,
-              transition: 'all .18s',
-              '&:hover': { bgcolor: alpha(T.teal, 0.2), borderColor: alpha(T.teal, 0.45) },
+              minHeight: theme.spacing(5.5), flex: 1, borderRadius: 8, textTransform: 'none', gap: 1,
+              bgcolor: T.actionPrimary,
+              border: `1px solid ${T.actionPrimary}`,
+              color: T.actionOnPrimary,
+              '&:hover': { bgcolor: T.actionPrimaryHover, borderColor: T.actionPrimaryHover },
+              '&.Mui-focusVisible': { outline: `${theme.spacing(0.25)} solid ${T.tealHover}`, outlineOffset: theme.spacing(0.25) },
             }}
           >
             {busyDownload
-              ? <CircularProgress size={18} sx={{ color: T.teal }} />
+              ? <CircularProgress size={18} sx={{ color: T.actionOnPrimary }} />
               : done
                 ? <CheckCircleIcon sx={{ fontSize: 20 }} />
                 : <DownloadIcon sx={{ fontSize: 20 }} />}
-          </IconButton>
+            {busyDownload ? 'Starting' : done ? 'Downloaded' : 'Download'}
+          </Button>
         </Tooltip>
       </Box>
+      {detailsOpen && <MediaInfoDialog open onClose={() => setDetailsOpen(false)} file={file} />}
     </Box>
   );
 }
@@ -483,7 +423,7 @@ function FileRow({ file, recommended, poster, title, plate }) {
  *
  * A movie's files are variants of ONE picture, so quality is the only axis and grouping
  * by it is the answer. A series' files are different EPISODES, and a flat list of 40
- * filenames grouped by resolution is unusable — there, season and episode order is the
+ * filenames grouped by resolution is unusable; there, season and episode order is the
  * spine and quality becomes a filter instead.
  *
  * Chosen by the data rather than the record type: a per-episode download opens with one
@@ -523,7 +463,7 @@ function buildSections(files, episodeMode) {
       season,
       label: seasonLabel(season),
       rows: list.sort((x, y) => {
-        // Episode order first — that is the whole point of this mode. Within one
+        // Episode order first. Within one
         // episode, the best copy leads.
         if (x.ref.episode !== y.ref.episode) return x.ref.episode - y.ref.episode;
         const byQ = qualityRank(getQuality(x.file?.video ?? {}, x.file?.general?.fileName))
@@ -547,9 +487,9 @@ function buildSections(files, episodeMode) {
  * This replaces the old standalone media-files grid. That screen forced anyone who just
  * wanted to press play to first choose a file; here the choice is made automatically for
  * playback and this sheet exists only for the case where someone genuinely wants a
- * specific file — or its link.
+ * specific file or its link.
  *
- * Bottom sheet on phones, centred dialog from `sm` up — a full-height sheet on a desktop
+ * Bottom sheet on phones, centred dialog from `sm` up; a full-height sheet on a desktop
  * monitor is a lot of travel for a short list.
  */
 export default function DownloadSheet({
@@ -559,6 +499,7 @@ export default function DownloadSheet({
   const T = useT();
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
+  const headingId = useId();
 
   const poster = tmdbImg(record?.tmdb?.posterPath, 'w185');
   const title = record?.tmdb?.title ?? record?.name ?? '';
@@ -570,7 +511,7 @@ export default function DownloadSheet({
   // carrying a "4K only" filter into it would show an empty sheet for no visible reason.
   useEffect(() => { setQuality(ALL); setSeason(ALL); }, [files, open]);
 
-  /** Episode mode only once more than one episode is in play — see buildSections. */
+  /** Episode mode only once more than one episode is in play; see buildSections. */
   const episodeMode = useMemo(() => {
     const keys = new Set();
     for (const f of files ?? []) {
@@ -633,7 +574,7 @@ export default function DownloadSheet({
       byEpisode.get(key).push(f);
     }
     for (const list of byEpisode.values()) {
-      // A single copy needs no recommending — the badge only earns its place as a choice.
+      // A single copy needs no recommendation.
       if (list.length < 2) continue;
       const id = pickAutoQuality(list).file?.mediaFileId;
       if (id) ids.add(id);
@@ -648,28 +589,31 @@ export default function DownloadSheet({
   const showFilters = total > 1 && (qualities.length > 1 || seasons.length > 1);
 
   const chipSx = (active) => ({
-    height: 26, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer',
-    bgcolor: active ? alpha(T.teal, 0.18) : alpha(T.text, 0.05),
-    color: active ? T.teal : T.textMuted,
+    height: theme.spacing(5.5), borderRadius: 8, fontWeight: 700, cursor: 'pointer',
+    bgcolor: active ? T.actionPrimary : T.mediaSheetBg,
+    color: active ? T.actionOnPrimary : T.textMuted,
     border: `1px solid ${active ? alpha(T.teal, 0.42) : alpha(T.text, 0.1)}`,
-    '&:hover': { bgcolor: active ? alpha(T.teal, 0.24) : alpha(T.text, 0.1) },
+    '&:hover': { bgcolor: active ? T.actionPrimaryHover : T.mediaSheetBg, color: active ? T.actionOnPrimary : T.text },
+    '&.Mui-focusVisible': { outline: `${theme.spacing(0.25)} solid ${T.tealHover}`, outlineOffset: theme.spacing(0.25) },
   });
 
   const body = (
-    <Box sx={{ bgcolor: T.bg === '#000000' ? '#141414' : T.bg, color: T.text }}>
+    <Box sx={{ bgcolor: T.mediaSheetBg, color: T.text, display: 'flex', flexDirection: 'column',
+      minHeight: 0, flex: '1 1 auto', overflow: 'hidden' }}>
       <Box sx={{
         display: 'flex', alignItems: 'flex-start', gap: 1.5,
+        flexShrink: 0,
         px: { xs: 2, sm: 2.5 }, pt: { xs: 2, sm: 2.5 }, pb: 1.75,
         borderBottom: `1px solid ${alpha(T.text, 0.08)}`,
       }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: '1.02rem', letterSpacing: -0.2 }}>
+          <Typography id={headingId} component="h2" sx={{ fontWeight: 800, fontSize: '1.02rem', letterSpacing: -0.2 }}>
             {heading ?? (episode ? episodeHeading(episode) : 'Download')}
           </Typography>
           <Typography sx={{ color: T.textFaint, fontSize: '0.74rem', fontWeight: 500, mt: 0.35 }}>
             {subheading ? `${subheading} · ` : ''}
             {/* Episode rows open this sheet as their detail view, whether or not the
-                library holds anything — so a bare "0 files" would be the wrong answer
+                library holds anything, so a bare "0 files" would be the wrong answer
                 to a question the reader did not ask. */}
             {episode && total === 0 ? 'Not in your library' : (
               <>
@@ -679,7 +623,10 @@ export default function DownloadSheet({
             )}
           </Typography>
         </Box>
-        <IconButton size="small" onClick={onClose} aria-label="Close downloads" sx={{ color: T.textMuted }}>
+        <IconButton onClick={onClose} aria-label="Close downloads"
+          sx={{ width: theme.spacing(5.5), height: theme.spacing(5.5), color: T.textMuted, bgcolor: T.mediaSheetBg,
+            '&:hover': { bgcolor: T.mediaSheetBg, color: T.text },
+            '&.Mui-focusVisible': { outline: `${theme.spacing(0.25)} solid ${T.tealHover}`, outlineOffset: theme.spacing(0.25) } }}>
           <CloseIcon sx={{ fontSize: 20 }} />
         </IconButton>
       </Box>
@@ -699,6 +646,7 @@ export default function DownloadSheet({
       {showFilters && (
         <Box sx={{
           display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap',
+          flexShrink: 0,
           px: { xs: 2, sm: 2.5 }, py: 1.25,
           borderBottom: `1px solid ${alpha(T.text, 0.06)}`,
         }}>
@@ -708,7 +656,7 @@ export default function DownloadSheet({
               onChange={(e) => setSeason(e.target.value)}
               size="small"
               MenuProps={{ slotProps: { paper: { sx: {
-                bgcolor: T.bg === '#000000' ? '#1a1a1a' : T.bg,
+                bgcolor: T.mediaSheetBg,
                 backgroundImage: 'none',
                 border: `1px solid ${alpha(T.text, 0.14)}`,
               } } } }}
@@ -730,12 +678,13 @@ export default function DownloadSheet({
 
           {qualities.length > 1 && (
             <>
-              <Chip label="All" size="small" onClick={() => setQuality(ALL)} sx={chipSx(quality === ALL)} />
+              <Chip label="All" size="small" aria-pressed={quality === ALL} onClick={() => setQuality(ALL)} sx={chipSx(quality === ALL)} />
               {qualities.map((q) => (
                 <Chip
                   key={q.quality}
                   size="small"
                   label={`${q.label} · ${q.count}`}
+                  aria-pressed={quality === q.quality}
                   onClick={() => setQuality(q.quality)}
                   sx={chipSx(quality === q.quality)}
                 />
@@ -745,9 +694,10 @@ export default function DownloadSheet({
         </Box>
       )}
 
-      <Box sx={{
+      <Box role="region" aria-label="Download files" tabIndex={0} sx={{
         px: { xs: 1, sm: 1.5 }, py: 1,
-        maxHeight: { xs: '62vh', sm: 480 }, overflowY: 'auto',
+        flex: '1 1 auto', minHeight: 0, maxHeight: { xs: '62vh', sm: 480 }, overflowY: 'auto',
+        '&:focus-visible': { outline: `${theme.spacing(0.25)} solid ${T.tealHover}`, outlineOffset: `-${theme.spacing(0.25)}` },
       }}>
         {total === 0 ? (
           <Typography sx={{ color: T.textFaint, fontSize: '0.85rem', textAlign: 'center', py: 5 }}>
@@ -774,7 +724,7 @@ export default function DownloadSheet({
               // Sticks while you scroll a long season, so it's always clear which one
               // you are looking at.
               position: 'sticky', top: 0, zIndex: 1,
-              bgcolor: T.bg === '#000000' ? '#141414' : T.bg,
+              bgcolor: T.mediaSheetBg,
               py: 0.5,
             }}>
               <Typography sx={{
@@ -812,10 +762,12 @@ export default function DownloadSheet({
         onClose={onClose}
         // Above RecordDetailSheet (1300) and its backdrop.
         sx={{ zIndex: 1400 }}
-        slotProps={{ backdrop: { sx: { zIndex: 1400, bgcolor: alpha('#000', 0.6) } } }}
+        slotProps={{ backdrop: { sx: { zIndex: 1400, bgcolor: alpha(T.cinemaBg, 0.6) } } }}
         PaperProps={{
+          'aria-labelledby': headingId,
           sx: {
             zIndex: 1401, bgcolor: 'transparent', backgroundImage: 'none',
+            maxHeight: '90dvh',
             borderTopLeftRadius: 18, borderTopRightRadius: 18, overflow: 'hidden',
             pb: 'env(safe-area-inset-bottom)',
           },
@@ -834,6 +786,7 @@ export default function DownloadSheet({
   return (
     <Dialog
       open={open}
+      aria-labelledby={headingId}
       onClose={onClose}
       maxWidth="sm"
       fullWidth
@@ -842,7 +795,7 @@ export default function DownloadSheet({
         sx: { borderRadius: 3, bgcolor: 'transparent', backgroundImage: 'none', overflow: 'hidden' },
         onClick: (e) => e.stopPropagation(),
       }}
-      slotProps={{ backdrop: { sx: { bgcolor: alpha('#000', 0.7), backdropFilter: 'blur(4px)' } } }}
+      slotProps={{ backdrop: { sx: { bgcolor: alpha(T.cinemaBg, 0.7), backdropFilter: `blur(${theme.spacing(0.5)})` } } }}
     >
       {body}
     </Dialog>

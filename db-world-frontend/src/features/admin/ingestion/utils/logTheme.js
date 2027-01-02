@@ -45,20 +45,20 @@ export function injectLogTheme(html, { isDark, T, padding = 8 }) {
     }
     .report-summary, .empty-state { margin: 0; color: ${muted}; font-size: 11px; }
     .log-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+    .log-list > li { margin: 0; }
     .log-entry {
       display: grid;
-      grid-template-columns: 48px minmax(0, 170px) minmax(120px, .55fr) minmax(0, 1.45fr);
+      grid-template-columns: 48px minmax(0, 190px) minmax(0, 110px) minmax(0, 1fr);
       gap: 10px;
       align-items: start;
       padding: 9px 11px;
       border: 1px solid ${border};
-      border-left: 3px solid ${T.info};
       border-radius: 9px;
       background: ${surface};
       overflow-wrap: anywhere;
     }
     .log-entry:hover { background: ${surfaceHover}; }
-    .log-entry.error { border-left-color: ${T.error}; }
+    .log-entry.error { border-color: ${T.error}; }
     .log-entry.error { color: ${fg} !important; }
     .log-level {
       color: ${T.info};

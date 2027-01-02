@@ -15,6 +15,7 @@ class PlayerUiStateTest {
             sourceSpecs = listOf(PlayerSpec("Video source", "IT")),
             audioInfo = listOf(PlayerSpec("Hindi", "JHS")),
             badges = listOf(PlayerBadge("1080p", "#ffffff", true)),
+            infoSections = listOf(PlayerInfoSection("Video", listOf(PlayerSpec("MaxCLL", "1000 cd/m2")))),
         ))
 
         state.applyVariantInfo(PlayerVariant(url = "second", label = "Second"))
@@ -24,5 +25,14 @@ class PlayerUiStateTest {
         assertEquals(emptyList<PlayerSpec>(), state.sourceSpecs)
         assertEquals(emptyList<PlayerSpec>(), state.audioInfo)
         assertEquals(emptyList<PlayerBadge>(), state.badges)
+        assertEquals(emptyList<PlayerInfoSection>(), state.infoSections)
+    }
+
+    @Test
+    fun switchingVariantsReplacesAllInfoSections() {
+        val state = PlayerUiState()
+        val sections = listOf(PlayerInfoSection("Overview", listOf(PlayerSpec("Picture quality", "Full HD"))))
+        state.applyVariantInfo(PlayerVariant(url = "file", label = "1080p", infoSections = sections))
+        assertEquals(sections, state.infoSections)
     }
 }

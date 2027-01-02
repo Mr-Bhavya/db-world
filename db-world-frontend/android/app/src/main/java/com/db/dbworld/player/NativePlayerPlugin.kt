@@ -245,6 +245,7 @@ class NativePlayerPlugin : Plugin() {
                 sourceSpecs = parseSpecs(o.optJSONArray("sourceSpecs")),
                 badges = parseBadges(o.optJSONArray("badges")),
                 audioInfo = parseSpecs(o.optJSONArray("audioInfo")),
+                infoSections = parseInfoSections(o.optJSONArray("infoSections")),
             ))
         }
         return out
@@ -263,6 +264,7 @@ class NativePlayerPlugin : Plugin() {
         val fileSpecsArr = call.getArray("fileSpecs")
         val sourceSpecsArr = call.getArray("sourceSpecs")
         val badgesArr = call.getArray("badges")
+        val infoSectionsArr = call.getArray("infoSections")
         activity.runOnUiThread {
             val variants = parseVariants(vars)
             val activeVariant = if (uiState.currentFileId == cur && uiState.currentVariantId != curVariant) {
@@ -283,9 +285,20 @@ class NativePlayerPlugin : Plugin() {
                 uiState.fileSpecs = parseSpecs(fileSpecsArr)
                 uiState.sourceSpecs = parseSpecs(sourceSpecsArr)
                 uiState.badges = parseBadges(badgesArr)
+                uiState.infoSections = parseInfoSections(infoSectionsArr)
             }
         }
         call.resolve()
+    }
+
+    private fun parseInfoSections(arr: org.json.JSONArray?): List<PlayerInfoSection> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { index ->
+            val section = arr.optJSONObject(index) ?: return@mapNotNull null
+            val title = section.optString("title")
+            val rows = parseSpecs(section.optJSONArray("rows"))
+            if (title.isBlank() || rows.isEmpty()) null else PlayerInfoSection(title, rows)
+        }
     }
 
     private fun parseSpecs(arr: org.json.JSONArray?): List<PlayerSpec> {

@@ -22,6 +22,7 @@ import { isNativePlayerEnabled } from './nativePlayerFlag';
 import { watchedFraction, progressByFile } from '../../utils/watchProgress';
 import { readCachedProgress, writeCachedProgress, clearCachedProgress, mergeProgress } from '../../utils/progressCache';
 import { mediaInfoOf, videoSpecs, fileSpecs, sourceSpecs, bridgeAudioInfo, techBadges, toBridgeRows, qualityLabel, variantDetail } from './mediaSpecs';
+import { nativeMediaInfoSections } from '../../media/MediaInfoDetails';
 
 const NativePlayer = registerPlugin('NativePlayer');
 
@@ -196,6 +197,7 @@ export default function HybridPlayerPage() {
       // already holds what every variant would say.
       videoSpecs: toBridgeRows(videoSpecs(v.info)),
       fileSpecs: toBridgeRows(fileSpecs(v.info)),
+      infoSections: nativeMediaInfoSections(v.info),
       sourceSpecs: toBridgeRows(sourceSpecs(v.info)),
       badges: techBadges(v.info),
       // Audio detail too: ExoPlayer names the tracks, but their codec, channels,
@@ -219,6 +221,7 @@ export default function HybridPlayerPage() {
       // both players show exactly the same strings.
       videoSpecs: toBridgeRows(videoSpecs(cur.info)),
       fileSpecs:  toBridgeRows(fileSpecs(cur.info)),
+      infoSections: nativeMediaInfoSections(cur.info),
       sourceSpecs: toBridgeRows(sourceSpecs(cur.info)),
       badges:     techBadges(cur.info),
     }).catch(() => {});

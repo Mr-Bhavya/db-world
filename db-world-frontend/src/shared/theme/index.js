@@ -24,6 +24,8 @@ export const darkTokens = {
   sidebar:          '#000000',
   topbar:           '#000000',
   cinemaBg:         '#141414',
+  mediaSheetBg:     '#141414',
+  mediaCardBg:      '#1e1e1e',
   adminBg:          '#000000',
   main:             '#000000',   // AdminLayout alias
   hoverBg:          'rgba(255,255,255,0.05)', // AdminLayout alias
@@ -68,6 +70,8 @@ export const lightTokens = {
   sidebar:          '#ffffff',
   topbar:           '#ffffff',
   cinemaBg:         '#141414',
+  mediaSheetBg:     '#ffffff',
+  mediaCardBg:      '#ffffff',
   adminBg:          '#f8fafc',
   main:             '#f8fafc',
   hoverBg:          'rgba(0,0,0,0.04)',

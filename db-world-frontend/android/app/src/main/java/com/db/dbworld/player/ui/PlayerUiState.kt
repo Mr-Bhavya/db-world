@@ -60,6 +60,7 @@ class PlayerUiState {
     var fileSpecs by mutableStateOf<List<com.db.dbworld.player.PlayerSpec>>(emptyList())
     var sourceSpecs by mutableStateOf<List<com.db.dbworld.player.PlayerSpec>>(emptyList())
     var badges by mutableStateOf<List<com.db.dbworld.player.PlayerBadge>>(emptyList())
+    var infoSections by mutableStateOf<List<com.db.dbworld.player.PlayerInfoSection>>(emptyList())
 
     fun applyVariantInfo(variant: com.db.dbworld.player.PlayerVariant) {
         videoSpecs = variant.videoSpecs
@@ -67,5 +68,6 @@ class PlayerUiState {
         sourceSpecs = variant.sourceSpecs
         badges = variant.badges
         audioInfo = variant.audioInfo
+        infoSections = variant.infoSections
     }
 }

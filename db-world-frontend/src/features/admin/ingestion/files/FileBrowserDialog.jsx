@@ -1,77 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
-  Alert,
-  alpha,
-  Box,
-  Breadcrumbs,
-  Button,
-  Chip,
-  Checkbox,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  IconButton,
-  Link,
-  List,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Paper,
-  Skeleton,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Tooltip,
-  Typography,
-  useMediaQuery,
-  useTheme,
+  Alert, Box, Breadcrumbs, Button, DialogActions, DialogContent, DialogTitle,
+  IconButton, InputAdornment, Link, List, ListItemButton, Menu, MenuItem, Popover,
+  Skeleton, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  useMediaQuery, useTheme,
 } from '@mui/material';
 import {
-  CheckCircle,
-  CreateNewFolder,
-  Folder as FolderIcon,
-  FolderOpen,
-  Home,
-  InsertDriveFile,
-  NavigateNext,
-  Storage,
+  Check, CheckBox, CheckBoxOutlineBlank, ChevronRight, Close, Folder,
+  FolderOpen, HomeOutlined, InsertDriveFile, NavigateNext, Search, Sort,
 } from '@mui/icons-material';
-
+import SheetDialog from '@shared/components/SheetDialog';
+import NativeStatusBarScrim from '@platform/android/NativeStatusBarScrim';
 import { useT } from '@shared/theme';
 import { useFileBrowser } from '../hooks/useFileBrowser';
-import SheetDialog from '@shared/components/SheetDialog';
-import { formatSize as fmtSize } from '../utils/format';
+import { formatSize } from '../utils/format';
 
-function extLabel(item) {
-  return item?.extension ? item.extension.toUpperCase() : null;
-}
-
-function DialogSection({ title, subtitle, right, children }) {
-  return (
-    <Stack spacing={1}>
-      <Stack
-        direction={{ xs: 'column', sm: 'row' }}
-        spacing={1}
-        alignItems={{ xs: 'flex-start', sm: 'center' }}
-        justifyContent="space-between"
-      >
-        <Box>
-          <Typography variant="subtitle2" fontWeight={800}>
-            {title}
-          </Typography>
-          {subtitle ? (
-            <Typography variant="caption" color="text.secondary">
-              {subtitle}
-            </Typography>
-          ) : null}
-        </Box>
-        {right ? <Box flexShrink={0}>{right}</Box> : null}
-      </Stack>
-      {children}
-    </Stack>
-  );
-}
+const SAFE_TOP = 'var(--db-safe-area-inset-top, env(safe-area-inset-top, 0px))';
+const SAFE_BOTTOM = 'var(--db-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))';
+const SORT_OPTIONS = [
+  { value: 'name', label: 'Name' },
+  { value: 'size', label: 'Largest first' },
+];
 
 export default function FileBrowserDialog({
   open,
@@ -83,506 +32,345 @@ export default function FileBrowserDialog({
 }) {
   const T = useT();
   const theme = useTheme();
-  const isSmDown = useMediaQuery(theme.breakpoints.down('sm'));
-
+  const accent = theme.palette.mode === 'dark' ? T.teal : T.actionPrimary;
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const titleId = useId();
   const [root, setRoot] = useState('temp');
   const [subPath, setSubPath] = useState('');
   const [selected, setSelected] = useState(null);
   const [selectedFiles, setSelectedFiles] = useState([]);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('name');
+  const [sortAnchor, setSortAnchor] = useState(null);
+  const [selectionAnchor, setSelectionAnchor] = useState(null);
+  const { data: items = [], isLoading, error, refetch } = useFileBrowser(open ? root : null, subPath);
 
-  const { data: items = [], isLoading, error } = useFileBrowser(open ? root : null, subPath);
-
-  const crumbs = useMemo(() => (subPath ? subPath.split('/').filter(Boolean) : []), [subPath]);
-  const directories = useMemo(() => items.filter((item) => item.directory), [items]);
-  const files = useMemo(() => items.filter((item) => !item.directory), [items]);
+  const crumbs = useMemo(() => subPath.split('/').filter(Boolean), [subPath]);
+  const visibleItems = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return items.filter((item) => item.name.toLocaleLowerCase().includes(query)).sort((a, b) => {
+      if (a.directory !== b.directory) return a.directory ? -1 : 1;
+      if (sort === 'size' && !a.directory) {
+        const bySize = (Number(b.size) || 0) - (Number(a.size) || 0);
+        if (bySize) return bySize;
+      }
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    });
+  }, [items, search, sort]);
+  const visibleFiles = visibleItems.filter((item) => !item.directory);
+  const selectedPaths = useMemo(() => new Set(selectedFiles.map((item) => item.path)), [selectedFiles]);
+  const allVisibleSelected = visibleFiles.length > 0 && visibleFiles.every((item) => selectedPaths.has(item.path));
 
   useEffect(() => {
     if (!open) {
+      setRoot('temp');
+      setSubPath('');
       setSelected(null);
       setSelectedFiles([]);
-      setSubPath('');
-      setRoot('temp');
+      setSearch('');
+      setSort('name');
+      setSortAnchor(null);
+      setSelectionAnchor(null);
     }
   }, [open]);
 
-  const navigate = (dirName) => {
-    setSubPath((prev) => (prev ? `${prev}/${dirName}` : dirName));
+  const moveTo = (path) => {
+    setSubPath(path);
+    setSearch('');
     setSelected(null);
-    setSelectedFiles([]);
-  };
-
-  const goToIndex = (idx) => {
-    setSubPath(crumbs.slice(0, idx + 1).join('/'));
-    setSelected(null);
-    setSelectedFiles([]);
-  };
-
-  const goHome = () => {
-    setSubPath('');
-    setSelected(null);
-    setSelectedFiles([]);
   };
 
   const handleRootChange = (_, value) => {
     if (!value || value === root) return;
     setRoot(value);
-    setSubPath('');
-    setSelected(null);
-    setSelectedFiles([]);
+    moveTo('');
   };
 
   const toggleFile = (item) => {
+    setSelectedFiles((current) => current.some((file) => file.path === item.path)
+      ? current.filter((file) => file.path !== item.path)
+      : [...current, item]);
+  };
+
+  const toggleVisibleFiles = () => {
     setSelectedFiles((current) => {
-      const exists = current.some((file) => file.path === item.path);
-      return exists
-        ? current.filter((file) => file.path !== item.path)
-        : [...current, item];
+      const visiblePaths = new Set(visibleFiles.map((item) => item.path));
+      if (allVisibleSelected) return current.filter((file) => !visiblePaths.has(file.path));
+      const existing = new Set(current.map((file) => file.path));
+      return [...current, ...visibleFiles.filter((file) => !existing.has(file.path))];
     });
-    setSelected(item);
   };
 
   const handleConfirmFile = () => {
     if (allowMultiple) {
-      if (selectedFiles.length === 0) return;
-      onSelect({
-        items: selectedFiles,
-        files: selectedFiles,
-        root,
-        subPath,
-        directory: false,
-      });
-      onClose();
-      return;
+      if (!selectedFiles.length) return;
+      onSelect({ items: selectedFiles, files: selectedFiles, root, subPath, directory: false });
+    } else {
+      if (!selected) return;
+      onSelect({ ...selected, root, subPath: subPath.replace(/\/[^/]+$/, '') });
     }
-    if (!selected) return;
-    onSelect({
-      ...selected,
-      root,
-      subPath: subPath.replace(/\/[^/]+$/, ''),
-    });
     onClose();
   };
 
   const handleSelectFolder = () => {
-    const folderName = crumbs.length > 0 ? crumbs[crumbs.length - 1] : root;
-    onSelect({
-      path: folderName,
-      name: folderName,
-      directory: true,
-      root,
-      subPath,
-    });
+    const name = crumbs.at(-1) || root;
+    onSelect({ path: name, name, directory: true, root, subPath });
     onClose();
   };
 
-  const fileCount = files.length;
-  const directoryCount = directories.length;
+  const buttonSx = {
+    textTransform: 'none',
+    fontWeight: 700,
+    minHeight: 44,
+    boxShadow: 'none',
+  };
 
   return (
     <SheetDialog
       open={open}
       onClose={onClose}
-      maxWidth="lg"
+      aria-labelledby={titleId}
+      maxWidth="md"
       fullWidth
-      fullScreen={isSmDown}
-      PaperProps={{
-        sx: {
-          borderRadius: { xs: 0, sm: 4 },
-          overflow: 'hidden',
-          minHeight: { xs: '100dvh', sm: 620 },
-          background:
-            theme.palette.mode === 'dark'
-              ? 'linear-gradient(180deg, rgba(255,255,255,0.025) 0%, rgba(255,255,255,0.01) 100%)'
-              : 'linear-gradient(180deg, rgba(255,255,255,0.99) 0%, rgba(248,250,252,0.97) 100%)',
-        },
-      }}
+      fullScreen={isMobile}
+      contentSx={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, overflow: 'hidden' }}
+      PaperProps={{ sx: {
+        bgcolor: T.main,
+        backgroundImage: 'none',
+        height: { xs: '100dvh', sm: 'min(80dvh, 52rem)' },
+        borderRadius: { xs: 0, sm: 3 },
+        overflow: 'hidden',
+      } }}
     >
-      <DialogTitle sx={{ pb: 1.25, pt: { xs: 1.5, sm: 2 }, px: { xs: 1.25, sm: 2 } }}>
-        <Stack spacing={1.25}>
-          <Stack
-            direction={{ xs: 'column', md: 'row' }}
-            spacing={1.25}
-            alignItems={{ xs: 'flex-start', md: 'center' }}
-            justifyContent="space-between"
-          >
-            <Stack direction="row" spacing={1.1} alignItems="center" minWidth={0}>
-              <Box
-                sx={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 2.25,
-                  display: 'grid',
-                  placeItems: 'center',
-                  bgcolor: (t) => alpha(t.palette.primary.main, 0.1),
-                  color: 'primary.main',
-                  flexShrink: 0,
-                }}
-              >
-                {folderMode ? <FolderIcon sx={{ fontSize: 20 }} /> : <Storage sx={{ fontSize: 20 }} />}
-              </Box>
-              <Box minWidth={0}>
-                <Typography variant="h6" fontWeight={900} lineHeight={1.15}>
-                  {title}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {folderMode
-                    ? 'Browse server folders and select a folder or file path for batch processing.'
-                    : 'Browse server storage and select one file to process.'}
-                </Typography>
-              </Box>
-            </Stack>
-
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
-              {folderMode ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="warning"
-                  startIcon={<CreateNewFolder sx={{ fontSize: 16 }} />}
-                  onClick={handleSelectFolder}
-                  sx={{ borderRadius: 999, whiteSpace: 'nowrap' }}
-                >
-                  Select this folder
-                </Button>
-              ) : null}
-
-              <ToggleButtonGroup
-                size="small"
-                value={root}
-                exclusive
-                onChange={handleRootChange}
-                sx={{
-                  '& .MuiToggleButton-root': {
-                    textTransform: 'none',
-                    fontWeight: 700,
-                    borderRadius: '50% !important',
-                    px: 1.4,
-                  },
-                }}
-              >
-                <ToggleButton value="temp">Temp</ToggleButton>
-                <ToggleButton value="stream">Stream</ToggleButton>
-              </ToggleButtonGroup>
-            </Stack>
-          </Stack>
-
-          <Paper
-            variant="outlined"
-            sx={{
-              px: 1.25,
-              py: 1,
-              borderRadius: 3,
-              bgcolor: alpha(theme.palette.primary.main, 0.03),
-            }}
-          >
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }} justifyContent="space-between">
-              <Stack direction="row" spacing={1} alignItems="center" minWidth={0} sx={{ flex: 1 }}>
-                <Tooltip title="Go to root">
-                  <IconButton size="small" onClick={goHome}>
-                    <Home fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <Breadcrumbs separator={<NavigateNext fontSize="small" />} sx={{ flex: 1, minWidth: 0 }}>
-                  <Link
-                    component="button"
-                    variant="caption"
-                    underline="hover"
-                    onClick={goHome}
-                    sx={{ fontWeight: 700 }}
-                  >
-                    {root}
-                  </Link>
-                  {crumbs.map((crumb, index) => {
-                    const isLast = index === crumbs.length - 1;
-                    return isLast ? (
-                      <Typography key={`${crumb}-${index}`} variant="caption" fontWeight={700} color="text.primary">
-                        {crumb}
-                      </Typography>
-                    ) : (
-                      <Link
-                        key={`${crumb}-${index}`}
-                        component="button"
-                        variant="caption"
-                        underline="hover"
-                        onClick={() => goToIndex(index)}
-                      >
-                        {crumb}
-                      </Link>
-                    );
-                  })}
-                </Breadcrumbs>
-              </Stack>
-
-              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                <Chip size="small" variant="outlined" label={`${directoryCount} folder${directoryCount !== 1 ? 's' : ''}`} sx={{ fontWeight: 700 }} />
-                <Chip size="small" variant="outlined" label={`${fileCount} file${fileCount !== 1 ? 's' : ''}`} sx={{ fontWeight: 700 }} />
-                {allowMultiple && selectedFiles.length > 0 ? (
-                  <Chip size="small" color="primary" label={`${selectedFiles.length} selected`} sx={{ fontWeight: 800 }} />
-                ) : null}
-              </Stack>
-            </Stack>
-          </Paper>
+      {isMobile && <NativeStatusBarScrim tint={T.main} zIndex={1400} />}
+      <DialogTitle sx={{
+        flexShrink: 0, px: { xs: 2, sm: 3 }, pb: 1.5,
+        pt: { xs: `calc(${SAFE_TOP} + ${theme.spacing(1.5)})`, sm: 2 },
+        borderBottom: `1px solid ${T.border}`,
+      }}>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Folder sx={{ color: T.teal, flexShrink: 0 }} />
+          <Typography id={titleId} component="span" variant="h6" fontWeight={800} sx={{ flex: 1, minWidth: 0 }}>
+            {title}
+          </Typography>
+          <Tooltip title="Close">
+            <IconButton aria-label="Close file browser" onClick={onClose} sx={{ color: T.textMuted, minWidth: 44, minHeight: 44 }}>
+              <Close />
+            </IconButton>
+          </Tooltip>
         </Stack>
       </DialogTitle>
 
-      <DialogContent sx={{ px: { xs: 1.25, sm: 2 }, pb: { xs: 1.25, sm: 2 }, pt: 0 }}>
-        <Box
-          sx={{
-            display: 'grid',
-            gap: 1.5,
-            gridTemplateColumns: { xs: '1fr', lg: `minmax(0, 1.4fr) minmax(${theme.spacing(37.5)}, 0.8fr)` },
-            alignItems: 'start',
-          }}
-        >
-          <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-            <Box sx={{ minHeight: { xs: 360, sm: 420 }, maxHeight: { xs: `calc(100dvh - ${theme.spacing(32.5)})`, sm: 520 }, overflow: 'auto' }}>
-              {isLoading ? (
-                <Stack spacing={0.5} sx={{ p: 1 }} aria-busy="true" aria-label="Loading folder">
-                  {[0, 1, 2, 3, 4, 5].map((i) => (
-                    <Stack key={i} direction="row" spacing={1.25} alignItems="center" sx={{ px: 1, py: 0.75 }}>
-                      <Skeleton variant="rounded" width={32} height={32} />
-                      <Box sx={{ flex: 1 }}>
-                        <Skeleton width={`${70 - i * 6}%`} height={16} />
-                        <Skeleton width="30%" height={12} />
-                      </Box>
-                    </Stack>
-                  ))}
-                </Stack>
-              ) : null}
+      <Box sx={{ flexShrink: 0, px: { xs: 2, sm: 3 }, pt: 1.5, pb: 1, bgcolor: T.main }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <ToggleButtonGroup
+            size="small"
+            value={root}
+            exclusive
+            onChange={handleRootChange}
+            aria-label="Server storage"
+            sx={{ flexShrink: 0, '& .MuiToggleButton-root': {
+              color: T.textMuted, textTransform: 'none', fontWeight: 700, minHeight: 44,
+              '&.Mui-selected': { color: accent, bgcolor: T.tealBg },
+            } }}
+          >
+            <ToggleButton value="temp">Temp</ToggleButton>
+            <ToggleButton value="stream">Stream</ToggleButton>
+          </ToggleButtonGroup>
+          <Breadcrumbs
+            aria-label="Current folder"
+            separator={<NavigateNext fontSize="small" />}
+            maxItems={3}
+            sx={{ minWidth: 0, overflow: 'hidden', '& ol': { flexWrap: 'nowrap' } }}
+          >
+            <IconButton aria-label="Go to storage root" onClick={() => moveTo('')}
+              sx={{ color: accent, minWidth: 44, minHeight: 44 }}>
+              <HomeOutlined fontSize="small" />
+            </IconButton>
+            {crumbs.map((crumb, index) => (
+              <Link key={`${crumb}-${index}`} component="button" type="button" underline="hover"
+                onClick={() => moveTo(crumbs.slice(0, index + 1).join('/'))}
+                aria-current={index === crumbs.length - 1 ? 'location' : undefined}
+                sx={{ color: index === crumbs.length - 1 ? T.text : accent,
+                  display: 'block', maxWidth: { xs: '8rem', sm: '16rem' }, overflow: 'hidden',
+                  textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {crumb}
+              </Link>
+            ))}
+          </Breadcrumbs>
+        </Stack>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
+          <TextField
+            size="small"
+            fullWidth
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search this folder"
+            inputProps={{ 'aria-label': 'Search this folder' }}
+            InputProps={{
+              startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment>,
+              endAdornment: search ? <InputAdornment position="end">
+                <IconButton aria-label="Clear search" size="small" onClick={() => setSearch('')}
+                  sx={{ minWidth: 44, minHeight: 44 }}><Close fontSize="small" /></IconButton>
+              </InputAdornment> : null,
+            }}
+            sx={{ '& .MuiOutlinedInput-root': { bgcolor: T.inputBg, color: T.text } }}
+          />
+          <Tooltip title="Sort files">
+            <IconButton aria-label="Sort files" aria-haspopup="menu" aria-expanded={Boolean(sortAnchor)}
+              onClick={(event) => setSortAnchor(event.currentTarget)} sx={{ color: T.textMuted, minWidth: 44, minHeight: 44 }}>
+              <Sort />
+            </IconButton>
+          </Tooltip>
+          <Menu anchorEl={sortAnchor} open={Boolean(sortAnchor)} onClose={() => setSortAnchor(null)}>
+            {SORT_OPTIONS.map((option) => (
+              <MenuItem key={option.value} selected={sort === option.value}
+                onClick={() => { setSort(option.value); setSortAnchor(null); }}>
+                {option.label}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Stack>
+        {allowMultiple && (
+          <Button size="small" onClick={toggleVisibleFiles} disabled={!visibleFiles.length || isLoading || !!error}
+            startIcon={allVisibleSelected ? <CheckBox /> : <CheckBoxOutlineBlank />}
+            sx={{ mt: 0.5, minHeight: 44, color: accent, textTransform: 'none' }}>
+            {allVisibleSelected ? 'Clear visible files' : 'Select visible files'}
+          </Button>
+        )}
+      </Box>
 
-              {error ? (
-                <Alert severity="error" sx={{ m: 2, borderRadius: 2.5 }}>
-                  {error?.response?.data?.message ?? 'Failed to list files'}
-                </Alert>
-              ) : null}
-
-              {!isLoading && !error ? (
-                <>
-                  {items.length === 0 ? (
-                    <Stack alignItems="center" justifyContent="center" spacing={1} sx={{ py: 7, px: 2 }}>
-                      <FolderOpen sx={{ fontSize: 34, color: 'warning.main' }} />
-                      <Typography variant="body2" fontWeight={700}>
-                        Empty directory
+      <DialogContent sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 0, bgcolor: T.main }}>
+        {isLoading ? (
+          <Stack spacing={1} sx={{ px: 2, py: 1 }} aria-busy="true" aria-label="Loading folder">
+            {[0, 1, 2, 3].map((item) => <Skeleton key={item} variant="rounded" height={52} />)}
+          </Stack>
+        ) : error ? (
+          <Alert severity="error" sx={{ m: 2 }} action={
+            <Button color="inherit" onClick={() => refetch()}>Retry</Button>
+          }>
+            {error?.response?.data?.message || error?.message || 'Failed to list files'}
+          </Alert>
+        ) : visibleItems.length === 0 ? (
+          <Stack alignItems="center" justifyContent="center" spacing={1} sx={{ py: 8, px: 2, color: T.textMuted }}>
+            <FolderOpen fontSize="large" />
+            <Typography fontWeight={700} color={T.text}>
+              {search ? 'No matching items' : 'This folder is empty'}
+            </Typography>
+            {search && <Button onClick={() => setSearch('')} sx={{ color: accent }}>Clear search</Button>}
+          </Stack>
+        ) : (
+          <List disablePadding aria-label="Folder contents">
+            {visibleItems.map((item) => {
+              const isSelected = allowMultiple ? selectedPaths.has(item.path) : selected?.path === item.path;
+              return (
+                <ListItemButton
+                  key={item.path}
+                  role={item.directory ? 'button' : allowMultiple ? 'checkbox' : 'button'}
+                  aria-checked={!item.directory && allowMultiple ? isSelected : undefined}
+                  aria-pressed={!item.directory && !allowMultiple ? isSelected : undefined}
+                  aria-label={item.directory ? `Open folder ${item.name}` : item.name}
+                  selected={!item.directory && isSelected}
+                  onClick={() => item.directory
+                    ? moveTo(subPath ? `${subPath}/${item.name}` : item.name)
+                    : allowMultiple ? toggleFile(item) : setSelected(item)}
+                  sx={{
+                    mx: { xs: 1, sm: 2 }, px: 1, py: 1.15, gap: 1.5, borderRadius: 2,
+                    color: T.text, transition: theme.transitions.create('background-color'),
+                    '&:hover': { bgcolor: T.hoverBg },
+                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: T.tealBg },
+                    '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+                  }}
+                >
+                  {item.directory ? <Folder sx={{ color: T.teal, flexShrink: 0 }} />
+                    : allowMultiple ? (isSelected ? <CheckBox sx={{ color: accent }} /> : <CheckBoxOutlineBlank sx={{ color: T.textMuted }} />)
+                      : <InsertDriveFile sx={{ color: T.textMuted }} />}
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={isSelected ? 700 : 500} sx={{ overflowWrap: 'anywhere' }}>
+                      {item.name}
+                    </Typography>
+                    {!item.directory && (item.extension || item.size != null) && (
+                      <Typography variant="caption" sx={{ color: T.textMuted }}>
+                        {[item.extension?.toUpperCase(), formatSize(item.size)].filter(Boolean).join(' | ')}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" textAlign="center">
-                        There are no files or folders in this location.
-                      </Typography>
-                    </Stack>
-                  ) : (
-                    <List dense disablePadding>
-                      {items.map((item) => {
-                        const isSelected = selected?.path === item.path;
-                        const itemExt = extLabel(item);
-
-                        return (
-                          <ListItemButton
-                            key={item.path}
-                            selected={allowMultiple ? selectedFiles.some((file) => file.path === item.path) : isSelected}
-                            onClick={() => {
-                              if (item.directory) {
-                                navigate(item.name);
-                              } else if (allowMultiple) {
-                                toggleFile(item);
-                              } else {
-                                setSelected(item);
-                              }
-                            }}
-                            sx={{
-                              borderBottom: `1px solid ${alpha(T.border, 0.42)}`,
-                              bgcolor: isSelected ? alpha(T.teal, 0.08) : undefined,
-                              py: 1.1,
-                              alignItems: 'flex-start',
-                            }}
-                          >
-                            <ListItemIcon sx={{ minWidth: 38, pt: 0.15 }}>
-                              {allowMultiple && !item.directory ? (
-                                <Checkbox
-                                  checked={selectedFiles.some((file) => file.path === item.path)}
-                                  size="small"
-                                  sx={{ p: 0.25 }}
-                                  inputProps={{ 'aria-label': `Select ${item.name}` }}
-                                />
-                              ) : item.directory ? (
-                                <FolderOpen sx={{ color: 'warning.main', fontSize: 21 }} />
-                              ) : (
-                                <InsertDriveFile sx={{ color: 'text.secondary', fontSize: 20 }} />
-                              )}
-                            </ListItemIcon>
-                            <ListItemText
-                              primary={
-                                <Typography variant="body2" fontWeight={isSelected ? 700 : 500} sx={{ wordBreak: 'break-word' }}>
-                                  {item.name}
-                                  {isSelected ? (
-                                    <CheckCircle sx={{ fontSize: 14, ml: 0.75, color: 'primary.main', verticalAlign: 'middle' }} />
-                                  ) : null}
-                                </Typography>
-                              }
-                              secondary={
-                                !item.directory ? (
-                                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-                                    {itemExt ? (
-                                      <Chip
-                                        label={itemExt}
-                                        size="small"
-                                        variant="outlined"
-                                        sx={{ fontSize: '0.66rem', height: 20, fontWeight: 700 }}
-                                      />
-                                    ) : null}
-                                    {item.size ? (
-                                      <Chip
-                                        label={fmtSize(item.size)}
-                                        size="small"
-                                        variant="outlined"
-                                        sx={{ fontSize: '0.66rem', height: 20 }}
-                                      />
-                                    ) : null}
-                                  </Stack>
-                                ) : (
-                                  <Typography variant="caption" color="text.secondary">
-                                    Open folder
-                                  </Typography>
-                                )
-                              }
-                            />
-                          </ListItemButton>
-                        );
-                      })}
-                    </List>
-                  )}
-                </>
-              ) : null}
-            </Box>
-          </Paper>
-
-          <Paper variant="outlined" sx={{ borderRadius: 3, p: 1.25 }}>
-            <Stack spacing={1.25}>
-              <DialogSection
-                title="Selection summary"
-                subtitle={folderMode ? 'Use file selection or choose the current folder' : 'Choose one server file'}
-              >
-                <Stack spacing={0.9}>
-                  <Stack direction="row" justifyContent="space-between" spacing={1}>
-                    <Typography variant="body2" color="text.secondary">
-                      Root
-                    </Typography>
-                    <Chip size="small" variant="outlined" label={root} sx={{ fontWeight: 700 }} />
-                  </Stack>
-
-                  <Stack direction="row" justifyContent="space-between" spacing={1}>
-                    <Typography variant="body2" color="text.secondary">
-                      Current path
-                    </Typography>
-                    <Typography variant="body2" fontWeight={700} textAlign="right" sx={{ wordBreak: 'break-word' }}>
-                      {subPath || '/'}
-                    </Typography>
-                  </Stack>
-
-                  <Divider />
-
-                  <Typography variant="caption" color="text.secondary">
-                    Selected item
-                  </Typography>
-
-                  {selected ? (
-                    <Paper
-                      variant="outlined"
-                      sx={{
-                        p: 1,
-                        borderRadius: 2.5,
-                        bgcolor: alpha(theme.palette.primary.main, 0.03),
-                      }}
-                    >
-                      <Stack spacing={0.8}>
-                        <Stack direction="row" spacing={1} alignItems="flex-start">
-                          <InsertDriveFile sx={{ fontSize: 18, color: 'primary.main', mt: 0.15 }} />
-                          <Box minWidth={0}>
-                            <Typography variant="body2" fontWeight={700} sx={{ wordBreak: 'break-word' }}>
-                              {selected.name}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ wordBreak: 'break-word' }}>
-                              {selected.path}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                          {selected.extension ? (
-                            <Chip size="small" variant="outlined" label={selected.extension.toUpperCase()} sx={{ fontSize: '0.66rem', height: 20, fontWeight: 700 }} />
-                          ) : null}
-                          {selected.size ? (
-                            <Chip size="small" variant="outlined" label={fmtSize(selected.size)} sx={{ fontSize: '0.66rem', height: 20 }} />
-                          ) : null}
-                          <Chip size="small" color="primary" variant="outlined" label="Ready" sx={{ fontSize: '0.66rem', height: 20, fontWeight: 700 }} />
-                        </Stack>
-                      </Stack>
-                    </Paper>
-                  ) : (
-                    <Alert severity="info" sx={{ borderRadius: 2.5 }}>
-                      {folderMode
-                        ? 'You can select a file or use “Select this folder” for the current folder.'
-                        : 'Select one file from the list to enable confirmation.'}
-                    </Alert>
-                  )}
-                </Stack>
-              </DialogSection>
-
-              <Divider />
-
-              <DialogSection
-                title="How selection works"
-                subtitle={folderMode ? 'Batch flow details' : 'Single-file flow details'}
-              >
-                <Stack direction="row" flexWrap="wrap" gap={0.75}>
-                  <Chip size="small" variant="outlined" label={folderMode ? 'Folder mode' : 'File mode'} sx={{ fontWeight: 700 }} />
-                  <Chip size="small" variant="outlined" label={`${directoryCount} folders`} />
-                  <Chip size="small" variant="outlined" label={`${fileCount} files`} />
-                </Stack>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
-                  Click a folder to navigate into it. Click a file to select it. Breadcrumbs let you jump back up the path.
-                </Typography>
-              </DialogSection>
-            </Stack>
-          </Paper>
-        </Box>
+                    )}
+                  </Box>
+                  {item.directory ? <ChevronRight sx={{ color: T.textMuted }} />
+                    : !allowMultiple && isSelected ? <Check sx={{ color: accent }} /> : null}
+                </ListItemButton>
+              );
+            })}
+          </List>
+        )}
       </DialogContent>
 
-      <DialogActions sx={{ px: { xs: 1.25, sm: 2 }, py: { xs: 1.15, sm: 1.5 }, borderTop: `1px solid ${alpha(theme.palette.divider, 0.78)}` }}>
-        <Stack
-          direction={{ xs: 'column', sm: 'row' }}
-          spacing={1}
-          alignItems={{ xs: 'stretch', sm: 'center' }}
-          justifyContent="space-between"
-          sx={{ width: '100%' }}
-        >
-          <Typography variant="caption" color="text.secondary" sx={{ minWidth: 0, wordBreak: 'break-word' }}>
-            {allowMultiple && selectedFiles.length > 0
-              ? `${selectedFiles.length} file${selectedFiles.length === 1 ? '' : 's'} selected`
-              : selected ? `Selected: ${selected.name}` : folderMode ? 'No file selected. The current folder can still be chosen.' : 'No file selected'}
-          </Typography>
-
-          <Stack direction="row" spacing={1} sx={{ width: { xs: '100%', sm: 'auto' } }}>
-            <Button onClick={onClose} sx={{ borderRadius: 999, flex: { xs: 1, sm: 'none' } }}>
-              Cancel
+      <DialogActions sx={{
+        display: 'block', flexShrink: 0, px: { xs: 2, sm: 3 }, pt: 1.5,
+        pb: { xs: `calc(${SAFE_BOTTOM} + ${theme.spacing(1.5)})`, sm: 2 },
+        borderTop: `1px solid ${T.border}`, bgcolor: T.main,
+      }}>
+        {allowMultiple && selectedFiles.length > 0 && (
+          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+            <Button size="small" onClick={(event) => setSelectionAnchor(event.currentTarget)}
+              aria-haspopup="dialog" aria-expanded={Boolean(selectionAnchor) && selectedFiles.length > 0}
+              sx={{ color: accent, textTransform: 'none' }}>
+              {selectedFiles.length} file{selectedFiles.length === 1 ? '' : 's'} selected
             </Button>
-            {!folderMode || allowMultiple ? (
-              <Button
-                variant="contained"
-                disabled={allowMultiple ? selectedFiles.length === 0 : !selected}
-                onClick={handleConfirmFile}
-                sx={{ borderRadius: 999, flex: { xs: 1, sm: 'none' }, boxShadow: 'none', minWidth: 110 }}
-              >
-                {allowMultiple ? `Select ${selectedFiles.length || ''}`.trim() : 'Select'}
-              </Button>
-            ) : (
-              <Button
-                variant="contained"
-                disabled={!!selected && selected.directory}
-                onClick={selected ? handleConfirmFile : handleSelectFolder}
-                sx={{ borderRadius: 999, flex: { xs: 1, sm: 'none' }, boxShadow: 'none', minWidth: 140 }}
-              >
-                {selected ? 'Select file' : 'Use current folder'}
-              </Button>
-            )}
+            <Button size="small" onClick={() => { setSelectedFiles([]); setSelectionAnchor(null); }}
+              sx={{ color: T.textMuted, textTransform: 'none' }}>Clear all</Button>
           </Stack>
+        )}
+        <Popover
+          open={Boolean(selectionAnchor) && selectedFiles.length > 0}
+          anchorEl={selectionAnchor}
+          onClose={() => setSelectionAnchor(null)}
+          anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+          transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          slotProps={{ paper: { role: 'dialog', 'aria-label': 'Selected files', sx: {
+            bgcolor: T.main, color: T.text, width: 'min(24rem, 90vw)', maxHeight: '40vh', p: 1,
+          } } }}
+        >
+          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ pl: 1 }}>
+            <Typography variant="subtitle2">Selected files</Typography>
+            <IconButton aria-label="Close selected files" onClick={() => setSelectionAnchor(null)}
+              sx={{ minWidth: 44, minHeight: 44 }}>
+              <Close fontSize="small" />
+            </IconButton>
+          </Stack>
+          {selectedFiles.map((file) => (
+            <Stack key={file.path} direction="row" alignItems="center" sx={{ px: 1 }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="body2" noWrap>{file.name}</Typography>
+                <Typography variant="caption" noWrap sx={{ display: 'block', color: T.textMuted }}>{file.path}</Typography>
+              </Box>
+              <IconButton aria-label={`Deselect ${file.name}`} onClick={() => {
+                toggleFile(file);
+                if (selectedFiles.length === 1) setSelectionAnchor(null);
+              }}
+                sx={{ minWidth: 44, minHeight: 44 }}>
+                <Close fontSize="small" />
+              </IconButton>
+            </Stack>
+          ))}
+        </Popover>
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+          {folderMode && (
+            <Button variant="outlined" onClick={handleSelectFolder}
+              disabled={allowMultiple && selectedFiles.length > 0}
+              startIcon={<FolderOpen />}
+              sx={{ ...buttonSx, flex: { xs: 1, sm: 'none' }, color: accent, borderColor: T.borderHover }}>
+              Use folder
+            </Button>
+          )}
+          {(!folderMode || allowMultiple || selected) && (
+            <Button variant="contained" onClick={handleConfirmFile}
+              disabled={allowMultiple ? !selectedFiles.length : !selected}
+              sx={{ ...buttonSx, flex: { xs: 1, sm: 'none' },
+                bgcolor: T.actionPrimary, color: T.actionOnPrimary,
+                '&:hover': { bgcolor: T.actionPrimaryHover } }}>
+              {allowMultiple && selectedFiles.length ? `Use ${selectedFiles.length} file${selectedFiles.length === 1 ? '' : 's'}` : 'Use file'}
+            </Button>
+          )}
         </Stack>
       </DialogActions>
     </SheetDialog>

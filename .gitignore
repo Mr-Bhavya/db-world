@@ -100,3 +100,8 @@ db-world-frontend/android/app/release/
 MySqlDb/
 # Added by code-review-graph
 .code-review-graph/
+
+### Local UX/UI verification artifacts ###
+/.ux-ui-agent-skills/node_modules/
+/.ux-ui-agent-skills/.ds-receipts/
+/.ux-ui-agent-skills/scripts/__pycache__/

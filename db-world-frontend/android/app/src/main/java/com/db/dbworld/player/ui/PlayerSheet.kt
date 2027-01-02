@@ -244,7 +244,7 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth(0.9f).widthIn(max = 640.dp)
+                Modifier.fillMaxWidth().widthIn(max = 640.dp).fillMaxHeight(0.9f)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(PlayerTheme.SheetBg)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -267,7 +267,27 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
                             modifier = Modifier.size(20.dp))
                     }
                 }
-                Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                    if (state.infoSections.isNotEmpty()) {
+                        state.infoSections.forEach { section ->
+                            if (section.title == "Overview") {
+                                section.rows.forEach { row ->
+                                    if (row.name == "Picture quality") {
+                                        Text(row.name, color = PlayerTheme.TextMuted, fontSize = 13.sp)
+                                        Text(row.detail, color = PlayerTheme.Text, fontSize = 32.sp,
+                                            fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+                                    } else InfoTrack(row.name, row.detail)
+                                }
+                            } else {
+                                InfoDivider()
+                                SheetSection(section.title)
+                                section.rows.forEach { row -> InfoLine(row.name, row.detail) }
+                            }
+                        }
+                        if (state.dynamicRange.isNotBlank() && state.dynamicRange != "—") {
+                            InfoLine("Playback dynamic range", state.dynamicRange)
+                        }
+                    } else {
                         SheetSection("Video")
                         val liveRows = buildMap {
                             if (state.videoWidth > 0 && state.videoHeight > 0) put("Resolution", "${state.videoWidth} × ${state.videoHeight}")
@@ -301,10 +321,20 @@ fun InfoSheet(state: PlayerUiState, onDismiss: () -> Unit) {
                         SheetSection("Subtitles")
                         if (state.subtitleTracks.isEmpty()) InfoTrack("None", "")
                         else state.subtitleTracks.forEach { t -> InfoTrack(t.label, t.detail) }
-                        InfoDivider()
-                        SheetSection("Playback")
-                        InfoLine("Speed", "${if (state.speed % 1f == 0f) state.speed.toInt().toString() else state.speed.toString()}×")
-                        InfoLine("Decoder", when (state.decoderMode) { 1 -> "Hardware"; 2 -> "Software (FFmpeg)"; else -> "Auto (HW → SW)" })
+                    }
+                    InfoDivider()
+                    SheetSection("Playback")
+                    state.audioTracks.find { it.id == state.selectedAudioId }?.let {
+                        InfoLine("Playing audio", it.label)
+                    }
+                    InfoLine("Playing subtitles", if (state.selectedSubtitleId < 0) "Off"
+                        else state.subtitleTracks.find { it.id == state.selectedSubtitleId }?.label ?: "Unknown track")
+                    if (state.videoWidth > 0 && state.videoHeight > 0) {
+                        InfoLine("Playback resolution", "${state.videoWidth} × ${state.videoHeight}")
+                    }
+                    if (state.videoCodec.isNotBlank()) InfoLine("Playback codec", state.videoCodec)
+                    InfoLine("Speed", "${if (state.speed % 1f == 0f) state.speed.toInt().toString() else state.speed.toString()}×")
+                    InfoLine("Decoder", when (state.decoderMode) { 1 -> "Hardware"; 2 -> "Software (FFmpeg)"; else -> "Auto (HW → SW)" })
                 }
             }
         }
