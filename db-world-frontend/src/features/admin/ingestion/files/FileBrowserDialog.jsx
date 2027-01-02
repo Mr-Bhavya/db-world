@@ -6,6 +6,7 @@ import {
   Breadcrumbs,
   Button,
   Chip,
+  Checkbox,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -78,6 +79,7 @@ export default function FileBrowserDialog({
   onSelect,
   title = 'Browse Server Files',
   folderMode = false,
+  allowMultiple = false,
 }) {
   const T = useT();
   const theme = useTheme();
@@ -86,6 +88,7 @@ export default function FileBrowserDialog({
   const [root, setRoot] = useState('temp');
   const [subPath, setSubPath] = useState('');
   const [selected, setSelected] = useState(null);
+  const [selectedFiles, setSelectedFiles] = useState([]);
 
   const { data: items = [], isLoading, error } = useFileBrowser(open ? root : null, subPath);
 
@@ -96,6 +99,7 @@ export default function FileBrowserDialog({
   useEffect(() => {
     if (!open) {
       setSelected(null);
+      setSelectedFiles([]);
       setSubPath('');
       setRoot('temp');
     }
@@ -104,16 +108,19 @@ export default function FileBrowserDialog({
   const navigate = (dirName) => {
     setSubPath((prev) => (prev ? `${prev}/${dirName}` : dirName));
     setSelected(null);
+    setSelectedFiles([]);
   };
 
   const goToIndex = (idx) => {
     setSubPath(crumbs.slice(0, idx + 1).join('/'));
     setSelected(null);
+    setSelectedFiles([]);
   };
 
   const goHome = () => {
     setSubPath('');
     setSelected(null);
+    setSelectedFiles([]);
   };
 
   const handleRootChange = (_, value) => {
@@ -121,9 +128,32 @@ export default function FileBrowserDialog({
     setRoot(value);
     setSubPath('');
     setSelected(null);
+    setSelectedFiles([]);
+  };
+
+  const toggleFile = (item) => {
+    setSelectedFiles((current) => {
+      const exists = current.some((file) => file.path === item.path);
+      return exists
+        ? current.filter((file) => file.path !== item.path)
+        : [...current, item];
+    });
+    setSelected(item);
   };
 
   const handleConfirmFile = () => {
+    if (allowMultiple) {
+      if (selectedFiles.length === 0) return;
+      onSelect({
+        items: selectedFiles,
+        files: selectedFiles,
+        root,
+        subPath,
+        directory: false,
+      });
+      onClose();
+      return;
+    }
     if (!selected) return;
     onSelect({
       ...selected,
@@ -225,7 +255,7 @@ export default function FileBrowserDialog({
                   '& .MuiToggleButton-root': {
                     textTransform: 'none',
                     fontWeight: 700,
-                    borderRadius: '999px !important',
+                    borderRadius: '50% !important',
                     px: 1.4,
                   },
                 }}
@@ -286,6 +316,9 @@ export default function FileBrowserDialog({
               <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
                 <Chip size="small" variant="outlined" label={`${directoryCount} folder${directoryCount !== 1 ? 's' : ''}`} sx={{ fontWeight: 700 }} />
                 <Chip size="small" variant="outlined" label={`${fileCount} file${fileCount !== 1 ? 's' : ''}`} sx={{ fontWeight: 700 }} />
+                {allowMultiple && selectedFiles.length > 0 ? (
+                  <Chip size="small" color="primary" label={`${selectedFiles.length} selected`} sx={{ fontWeight: 800 }} />
+                ) : null}
               </Stack>
             </Stack>
           </Paper>
@@ -297,12 +330,12 @@ export default function FileBrowserDialog({
           sx={{
             display: 'grid',
             gap: 1.5,
-            gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.4fr) minmax(300px, 0.8fr)' },
+            gridTemplateColumns: { xs: '1fr', lg: `minmax(0, 1.4fr) minmax(${theme.spacing(37.5)}, 0.8fr)` },
             alignItems: 'start',
           }}
         >
           <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-            <Box sx={{ minHeight: { xs: 360, sm: 420 }, maxHeight: { xs: 'calc(100dvh - 260px)', sm: 520 }, overflow: 'auto' }}>
+            <Box sx={{ minHeight: { xs: 360, sm: 420 }, maxHeight: { xs: `calc(100dvh - ${theme.spacing(32.5)})`, sm: 520 }, overflow: 'auto' }}>
               {isLoading ? (
                 <Stack spacing={0.5} sx={{ p: 1 }} aria-busy="true" aria-label="Loading folder">
                   {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -344,10 +377,12 @@ export default function FileBrowserDialog({
                         return (
                           <ListItemButton
                             key={item.path}
-                            selected={isSelected}
+                            selected={allowMultiple ? selectedFiles.some((file) => file.path === item.path) : isSelected}
                             onClick={() => {
                               if (item.directory) {
                                 navigate(item.name);
+                              } else if (allowMultiple) {
+                                toggleFile(item);
                               } else {
                                 setSelected(item);
                               }
@@ -360,7 +395,14 @@ export default function FileBrowserDialog({
                             }}
                           >
                             <ListItemIcon sx={{ minWidth: 38, pt: 0.15 }}>
-                              {item.directory ? (
+                              {allowMultiple && !item.directory ? (
+                                <Checkbox
+                                  checked={selectedFiles.some((file) => file.path === item.path)}
+                                  size="small"
+                                  sx={{ p: 0.25 }}
+                                  inputProps={{ 'aria-label': `Select ${item.name}` }}
+                                />
+                              ) : item.directory ? (
                                 <FolderOpen sx={{ color: 'warning.main', fontSize: 21 }} />
                               ) : (
                                 <InsertDriveFile sx={{ color: 'text.secondary', fontSize: 20 }} />
@@ -512,21 +554,23 @@ export default function FileBrowserDialog({
           sx={{ width: '100%' }}
         >
           <Typography variant="caption" color="text.secondary" sx={{ minWidth: 0, wordBreak: 'break-word' }}>
-            {selected ? `Selected: ${selected.name}` : folderMode ? 'No file selected — current folder can still be chosen.' : 'No file selected'}
+            {allowMultiple && selectedFiles.length > 0
+              ? `${selectedFiles.length} file${selectedFiles.length === 1 ? '' : 's'} selected`
+              : selected ? `Selected: ${selected.name}` : folderMode ? 'No file selected. The current folder can still be chosen.' : 'No file selected'}
           </Typography>
 
           <Stack direction="row" spacing={1} sx={{ width: { xs: '100%', sm: 'auto' } }}>
             <Button onClick={onClose} sx={{ borderRadius: 999, flex: { xs: 1, sm: 'none' } }}>
               Cancel
             </Button>
-            {!folderMode ? (
+            {!folderMode || allowMultiple ? (
               <Button
                 variant="contained"
-                disabled={!selected}
+                disabled={allowMultiple ? selectedFiles.length === 0 : !selected}
                 onClick={handleConfirmFile}
                 sx={{ borderRadius: 999, flex: { xs: 1, sm: 'none' }, boxShadow: 'none', minWidth: 110 }}
               >
-                Select
+                {allowMultiple ? `Select ${selectedFiles.length || ''}`.trim() : 'Select'}
               </Button>
             ) : (
               <Button

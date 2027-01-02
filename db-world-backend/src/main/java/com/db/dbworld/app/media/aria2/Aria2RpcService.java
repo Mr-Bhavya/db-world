@@ -9,6 +9,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JacksonException;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.util.List;
 import java.util.Map;
@@ -100,7 +102,11 @@ public class Aria2RpcService {
             ObjectNode resp = buildAndSend(buildTellStatusRequest("aria2.tellStatus", gid, keys));
             return responseMapper.mapToDownloadStatus(extractResult(resp));
         } catch (Exception e) {
-            log.warn("tellStatus failed for GID {}: {}", gid, e.getMessage(), e);
+            if (isGidNotFound(e)) {
+                log.debug("tellStatus skipped for missing GID {}", gid);
+            } else {
+                log.warn("tellStatus failed for GID {}: {}", gid, e.getMessage(), e);
+            }
             throw new DbWorldException("tellStatus failed for GID " + gid + ": " + e.getMessage(), e);
         }
     }
@@ -190,7 +196,7 @@ public class Aria2RpcService {
     }
 
     /**
-     * Immediate cancel — does not wait for pending I/O. A torrent's metadata GID hands over to the
+     * Immediate cancel, idempotent when the GID is already absent. A torrent's metadata GID hands over to the
      * real payload GID (followedBy); removing only the metadata GID left the payload running/seeding,
      * so re-adding the same torrent then failed with "duplicate infohash".
      */
@@ -209,7 +215,7 @@ public class Aria2RpcService {
             log.info("Force-removed Aria2 GID {}", gid);
         } catch (Exception e) {
             if (isGidNotFound(e)) {
-                log.warn("forceRemove skipped for missing GID {}", gid);
+                log.debug("forceRemove skipped for missing GID {}", gid);
                 mappingService.removeByGid(gid);
                 return;
             }
@@ -298,15 +304,7 @@ public class Aria2RpcService {
             if (body == null) throw new DbWorldException("Empty response from Aria2 RPC");
 
             ObjectNode resp = (ObjectNode) objectMapper.readTree(body);
-            if (resp.has("error")) {
-                String msg = resp.path("error").path("message").asText(resp.get("error").toString());
-                throw new RuntimeException("Aria2 RPC error: " + msg);
-            }
-            if (!resp.has("result")) {
-                throw new RuntimeException("Missing 'result' in Aria2 response");
-            }
-
-            JsonNode result = resp.get("result");
+            JsonNode result = extractResult(resp);
             handlePostRpcActions(method, jobId, result);
             return result;
 
@@ -317,7 +315,10 @@ public class Aria2RpcService {
             // the full stack on every poll dominates the log file; a compact
             // WARN at this layer + the caller's own throttled WARN is enough.
             // Other errors (timeouts, malformed responses, auth) keep the stack.
-            if (isAria2Unreachable(root)) {
+            if (("aria2.forceRemove".equals(method) || "aria2.removeDownloadResult".equals(method))
+                    && isGidNotFound(root)) {
+                log.debug("RPC cleanup skipped for missing GID: method={}, jobId={}", method, jobId);
+            } else if (isAria2Unreachable(root)) {
                 log.warn("Aria2 RPC unreachable — method={}, jobId={}: {}",
                         method, jobId, root.getMessage());
             } else {
@@ -376,7 +377,18 @@ public class Aria2RpcService {
     }
 
     private JsonNode extractResult(ObjectNode response) {
-        return response.has("result") ? response.get("result") : response;
+        if (response.has("error")) {
+            JsonNode error = response.get("error");
+            String message = error.path("message").asText(error.toString());
+            if (isMissingGidError(error)) {
+                throw new MissingGidException(message);
+            }
+            throw new DbWorldException("Aria2 RPC error: " + message);
+        }
+        if (!response.has("result")) {
+            throw new DbWorldException("Missing 'result' in Aria2 response");
+        }
+        return response.get("result");
     }
 
     private void handlePostRpcActions(String method, String jobId, JsonNode result) {
@@ -399,12 +411,32 @@ public class Aria2RpcService {
     private boolean isGidNotFound(Throwable throwable) {
         Throwable current = throwable;
         while (current != null) {
-            String message = current.getMessage();
-            if (message != null && message.contains("is not found")) {
+            if (current instanceof MissingGidException) {
                 return true;
+            }
+            if (current instanceof HttpClientErrorException httpError
+                    && httpError.getStatusCode().value() == 400) {
+                try {
+                    JsonNode response = objectMapper.readTree(httpError.getResponseBodyAsString());
+                    if (response != null && isMissingGidError(response.path("error"))) return true;
+                } catch (JacksonException e) {
+                    // An invalid error body is not an expected cleanup response.
+                    return false;
+                }
             }
             current = current.getCause();
         }
         return false;
+    }
+
+    private static boolean isMissingGidError(JsonNode error) {
+        return error.path("code").isIntegralNumber() && error.path("code").asInt() == 1
+                && error.path("message").asText().matches("GID [0-9a-fA-F]{16} is not found");
+    }
+
+    private static final class MissingGidException extends DbWorldException {
+        private MissingGidException(String message) {
+            super("Aria2 RPC error: " + message);
+        }
     }
 }

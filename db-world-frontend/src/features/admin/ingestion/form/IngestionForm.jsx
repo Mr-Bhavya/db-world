@@ -99,6 +99,7 @@ export default function IngestionForm({
   const [sourceMode, setSourceMode] = useState('url');
   const [serverPath, setServerPath] = useState('');
   const [serverFileNames, setServerFileNames] = useState([]);
+  const [serverFiles, setServerFiles] = useState([]);
   const [serverBrowserOpen, setServerBrowserOpen] = useState(false);
   const [deviceFiles, setDeviceFiles] = useState([]);
   const [uploadLocationId, setUploadLocationId] = useState('');
@@ -288,6 +289,7 @@ export default function IngestionForm({
     setDeviceFiles([]);
     setServerPath('');
     setServerFileNames([]);
+    setServerFiles([]);
     setSourceMode('url');
   }, [reset, clearTransientState, defaults]);
 
@@ -395,20 +397,28 @@ export default function IngestionForm({
 
       if (sourceMode === 'server' && !submitOverride) {
         try {
-          const res = await linkExistingFile({
-            ...sharedOptions,
-            localFilePath: serverPath,
-            season: data.season != null ? Number(data.season) : null,
-            episode: data.episode != null ? Number(data.episode) : null,
-          });
-          if (res?.httpStatusCode === 200 || res?.httpStatusCode === 201) {
-            notify.success('Processing job started');
+          const selectedPaths = serverFiles.length
+            ? serverFiles.map((file) => file.path)
+            : (serverPath ? [serverPath] : []);
+          let successCount = 0;
+          let failureCount = 0;
+          for (const localFilePath of selectedPaths) {
+            const res = await linkExistingFile({
+              ...sharedOptions,
+              localFilePath,
+              season: data.season != null ? Number(data.season) : null,
+              episode: data.episode != null ? Number(data.episode) : null,
+            });
+            if (res?.httpStatusCode === 200 || res?.httpStatusCode === 201) successCount += 1;
+            else failureCount += 1;
+          }
+          if (successCount > 0) {
+            notify.success(successCount === 1 ? 'Processing job started' : `${successCount} processing jobs started`);
             handleReset();
             setActiveTab(1);
             onSubmitted?.();
-          } else {
-            notify.error(res?.message || 'Failed to start processing job');
           }
+          if (failureCount > 0) notify.error(`${failureCount} processing job${failureCount === 1 ? '' : 's'} failed to start`);
         } catch (error) {
           notify.error(error?.response?.data?.message ?? 'Failed to start processing job');
         }
@@ -602,14 +612,17 @@ export default function IngestionForm({
     if (isPlaylist) {
       return `Start Playlist · ${playlistSelected.size} item${playlistSelected.size !== 1 ? 's' : ''}`;
     }
-    if (sourceMode === 'server') return serverPath ? 'Process server item' : 'Select server item';
+    if (sourceMode === 'server') {
+      const count = serverFiles.length || (serverPath ? 1 : 0);
+      return count ? `Process ${count > 1 ? `${count} Server Files` : 'Server Item'}` : 'Select server item';
+    }
     if (sourceMode === 'device') return `Upload & process ${deviceFiles.length || ''}`.trim();
     const count = Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0);
     return `Start ${count > 1 ? `${count} Jobs` : 'Job'}`;
   }, [isSubmitting, isPlaylist, playlistSelected, sourceMode, serverPath, deviceFiles.length, nonEmptyUrlsCount, torrentBase64]);
 
   const targetCount = sourceMode === 'server'
-    ? (serverPath ? 1 : 0)
+    ? (serverFiles.length || (serverPath ? 1 : 0))
     : sourceMode === 'device'
       ? deviceFiles.length
       : Math.max(nonEmptyUrlsCount, torrentBase64 ? 1 : 0);
@@ -1474,19 +1487,26 @@ export default function IngestionForm({
         open={serverBrowserOpen}
         onClose={() => setServerBrowserOpen(false)}
         folderMode
+        allowMultiple
         title="Select server file or folder"
         onSelect={async (item) => {
           try {
-            if (item.directory) {
+            if (item.files?.length) {
+              setServerFiles(item.files);
+              setServerPath(item.files[0].path);
+              setServerFileNames(item.files.map((file) => file.name));
+            } else if (item.directory) {
               const [absolute, listing] = await Promise.all([
                 resolveServerPath(item.root, item.subPath),
                 listServerMediaNames(item.root, item.subPath),
               ]);
               setServerPath(absolute);
               setServerFileNames(listing);
+              setServerFiles([]);
             } else {
               setServerPath(item.path);
               setServerFileNames([item.name]);
+              setServerFiles([]);
             }
           } catch {
             notify.error('Could not resolve the selected server path');

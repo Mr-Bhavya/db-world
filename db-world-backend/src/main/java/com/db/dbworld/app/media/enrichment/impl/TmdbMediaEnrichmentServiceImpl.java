@@ -498,7 +498,47 @@ public class TmdbMediaEnrichmentServiceImpl implements TmdbMediaEnrichmentServic
         log.info("[{}] FFmpeg one-pass: {} → {} | filter={} poster={}",
                 jobId, input.getFileName(), output.getFileName(), hasFilter, hasPoster);
 
-        processExecutor.executeFfmpegCommand(cmd, new FfmpegProgressProcessor(jobId), null);
+        try {
+            processExecutor.executeFfmpegCommand(cmd, new FfmpegProgressProcessor(jobId), null);
+        } catch (ProcessExecutionException firstFailure) {
+            if (!isMkv) throw firstFailure;
+
+            List<String> subtitleFallback = buildSubtitleFallbackCommand(cmd);
+            log.warn("[{}] FFmpeg copy pass failed (exit {}). Retrying without subtitle streams.",
+                    jobId, firstFailure.getExitCode());
+            try {
+                processExecutor.executeFfmpegCommand(
+                        subtitleFallback, new FfmpegProgressProcessor(jobId), null);
+            } catch (ProcessExecutionException fallbackFailure) {
+                fallbackFailure.addSuppressed(firstFailure);
+                throw fallbackFailure;
+            }
+        }
+    }
+
+    private List<String> buildSubtitleFallbackCommand(List<String> command) {
+        List<String> fallback = new ArrayList<>();
+        for (int i = 0; i < command.size(); i++) {
+            String arg = command.get(i);
+            if ("-map".equals(arg) && i + 1 < command.size()) {
+                String mappedStream = command.get(i + 1);
+                if ("-0:s".equals(mappedStream) || mappedStream.startsWith("0:s:")) {
+                    i++;
+                    continue;
+                }
+            }
+            if ("-metadata:s:s".equals(arg) || arg.startsWith("-metadata:s:s:")
+                    || "-disposition:s:s".equals(arg) || arg.startsWith("-disposition:s:s:")) {
+                i++;
+                continue;
+            }
+            if ("-c".equals(arg) && i + 1 < command.size()
+                    && "copy".equals(command.get(i + 1))) {
+                fallback.addAll(List.of("-map", "-0:s"));
+            }
+            fallback.add(arg);
+        }
+        return fallback;
     }
 
     private record AttachmentTags(String filename, String mimetype) {}

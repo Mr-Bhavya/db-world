@@ -105,7 +105,7 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
             trackingService.finishFile(ctx.getJobId(), 1, single.isSuccess());
             return single;
         } catch (IOException e) {
-            log.error("[{}] FfmpegProcessingStrategy failed: {}", ctx.getJobId(), e.getMessage());
+            log.error("[{}] FfmpegProcessingStrategy failed: {}", ctx.getJobId(), e.getMessage(), e);
             ctx.logError("FFMPEG", "Failed: " + e.getMessage());
             result.setSuccess(false);
             result.setErrorMessage(e.getMessage());
@@ -392,7 +392,7 @@ public class FfmpegProcessingStrategy implements ProcessingStrategy {
             return enriched;
         } catch (Exception e) {
             ctx.logError("FFMPEG", "Enrichment failed: " + e.getMessage());
-            throw new IOException("Media enrichment failed", e);
+            throw new IOException("Media enrichment failed: " + e.getMessage(), e);
         }
     }
 

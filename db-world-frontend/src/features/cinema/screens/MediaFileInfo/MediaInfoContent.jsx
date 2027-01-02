@@ -26,7 +26,7 @@ import {
     Movie
 } from "@mui/icons-material";
 
-export const MediaInfoContent = ({ mediaInfo }) => {
+export const MediaInfoContent = ({ mediaInfo, activeSection = 'overview' }) => {
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
     const [expandedSeasons, setExpandedSeasons] = useState({});
@@ -106,7 +106,6 @@ export const MediaInfoContent = ({ mediaInfo }) => {
                     bgcolor: alpha(theme.palette.background.default, 0.5),
                     borderRadius: 2,
                     border: `1px solid ${alpha(theme.palette[color].main, 0.2)}`,
-                    borderLeft: `4px solid ${theme.palette[color].main}`,
                     mb: 1.5,
                     transition: 'all 0.3s ease',
                     '&:hover': {
@@ -293,6 +292,7 @@ export const MediaInfoContent = ({ mediaInfo }) => {
             }
         }}>
             {/* File Information - Always Visible */}
+            {(activeSection === 'overview' || activeSection === 'general') && (
             <InfoSection
                 title="File Information"
                 color="secondary"
@@ -321,9 +321,10 @@ export const MediaInfoContent = ({ mediaInfo }) => {
                     <InfoRow label="Framerate" value={fileInfo.framerate} />
                 </CompactGrid>
             </InfoSection>
+            )}
 
             {/* Video Information */}
-            {mediaInfo.video && (
+            {mediaInfo.video && (activeSection === 'overview' || activeSection === 'video') && (
                 <InfoSection
                     title="Video"
                     color="primary"
@@ -353,6 +354,7 @@ export const MediaInfoContent = ({ mediaInfo }) => {
             )}
 
             {/* Audio Information - Expandable on Mobile */}
+            {(activeSection === 'overview' || activeSection === 'audio') && (
             <InfoSection
                 title={`Audio (${mediaInfo.audio?.length || 0})`}
                 color="info"
@@ -366,8 +368,8 @@ export const MediaInfoContent = ({ mediaInfo }) => {
                     pr: 1
                 }}>
                     {/* Index stays deliberately. These tracks carry no unique field in this
-                        payload, and a media file can genuinely hold duplicates — two English
-                        AAC 5.1 audio tracks is ordinary — so a composite key built from
+                        payload, and a media file can genuinely hold duplicates. Two English
+                        AAC 5.1 audio tracks are ordinary, so a composite key built from
                         language/format/channels could collide, and duplicate keys are worse
                         than positional ones. The list is sliced from a fixed track order,
                         never filtered or reordered. */}
@@ -417,9 +419,10 @@ export const MediaInfoContent = ({ mediaInfo }) => {
                     )}
                 </Box>
             </InfoSection>
+            )}
 
             {/* Subtitles Information - Expandable on Mobile */}
-            {mediaInfo.subtitle?.length > 0 && (
+            {mediaInfo.subtitle?.length > 0 && (activeSection === 'overview' || activeSection === 'subtitle') && (
                 <InfoSection
                     title={`Subtitles (${mediaInfo.subtitle.length})`}
                     color="success"
@@ -474,7 +477,7 @@ export const MediaInfoContent = ({ mediaInfo }) => {
             )}
 
             {/* Seasons Information - Expandable on Mobile */}
-            {mediaInfo.seasons?.length > 0 && (
+            {mediaInfo.seasons?.length > 0 && (activeSection === 'overview' || activeSection === 'general') && (
                 <InfoSection
                     title={`Seasons (${mediaInfo.seasons.length})`}
                     color="warning"

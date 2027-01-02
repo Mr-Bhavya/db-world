@@ -19,9 +19,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 class TmdbMediaEnrichmentServiceImplTest {
     @TempDir Path temp;
@@ -64,5 +67,38 @@ class TmdbMediaEnrichmentServiceImplTest {
         assertThatThrownBy(() -> service().enrich(input, null, null, null, null, "job"))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("failed");
         assertThat(Files.readString(input)).isEqualTo("input");
+    }
+
+    @Test
+    void mkvRetriesWithoutSubtitlesAfterUnsupportedSubtitleFailure() throws Exception {
+        Path input = Files.writeString(temp.resolve("source.mkv"), "input");
+        AtomicReference<Integer> calls = new AtomicReference<>(0);
+        doAnswer(invocation -> {
+            int call = calls.updateAndGet(value -> value + 1);
+            if (call == 1) {
+                throw new ProcessExecutionException("Process failed with exit code 218");
+            }
+            List<String> args = invocation.getArgument(0);
+            Files.writeString(Path.of(args.getLast()), "processed");
+            return null;
+        }).when(executor).executeFfmpegCommand(anyList(), any(), any());
+
+        var filter = TrackFilter.builder()
+                .keepAudioLanguages(List.of("hin", "eng"))
+                .keepSubtitleLanguages(List.of("hin", "eng"))
+                .subStreamCounts(java.util.Map.of("hin", 1, "eng", 3))
+                .build();
+
+        Path output = service().enrich(input, null, null, null, filter, "job");
+
+        assertThat(Files.readString(output)).isEqualTo("processed");
+        verify(executor, times(2)).executeFfmpegCommand(anyList(), any(), any());
+        verify(executor).executeFfmpegCommand(
+                argThat(command -> command.contains("-map")
+                        && command.contains("-0:s")
+                        && command.stream().noneMatch(arg -> arg.startsWith("-metadata:s:s:")
+                        || arg.startsWith("-disposition:s:s:")
+                        || arg.startsWith("0:s:"))),
+                any(), any());
     }
 }

@@ -26,6 +26,8 @@ import {
   SettingsRounded,
   SpeedRounded,
   ArticleOutlined,
+  DownloadRounded,
+  RefreshRounded,
 } from '@mui/icons-material';
 import { useQuery } from '@tanstack/react-query';
 import SheetDialog from '@shared/components/SheetDialog';
@@ -102,13 +104,23 @@ export default function JobInfoDialog({ job, open, onClose }) {
     <SheetDialog open={open} onClose={onClose} fullWidth maxWidth="md"
       contentSx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
       PaperProps={{ sx: { bgcolor: S.card, backgroundImage: 'none', height: '85vh' } }}>
-      <DialogTitle sx={{ pr: 6, borderBottom: `1px solid ${S.divider}` }}>
+      <DialogTitle sx={{ pr: 12, borderBottom: `1px solid ${S.divider}` }}>
         <Stack direction="row" spacing={1} alignItems="center">
           <InfoOutlined sx={{ color: T.teal }} />
-          <Box minWidth={0}>
+          <Box minWidth={0} flex={1}>
             <Typography fontWeight={850} noWrap>Job details</Typography>
             <Typography variant="caption" color="text.secondary" noWrap>{live.fileName || live.jobId}</Typography>
           </Box>
+          <IconButton aria-label="Refresh job details" onClick={() => refetch()} disabled={isLoading}
+            sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
+            <RefreshRounded />
+          </IconButton>
+          {params.uri && (
+            <IconButton aria-label="Download source" onClick={() => window.open(params.uri, '_blank', 'noopener,noreferrer')}
+              sx={{ color: 'text.secondary', '&:hover': { bgcolor: S.cardHover } }}>
+              <DownloadRounded />
+            </IconButton>
+          )}
         </Stack>
         <IconButton aria-label="Close job details" onClick={onClose}
           sx={{ position: 'absolute', right: 10, top: 10, '&:hover': { bgcolor: S.cardHover } }}>

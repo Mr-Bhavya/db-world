@@ -3,15 +3,54 @@ package com.db.dbworld.app.media.ingestion.processing.strategy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import com.db.dbworld.app.media.enrichment.TrackFilter;
+import com.db.dbworld.app.media.enrichment.SmartTrackFilterService;
+import com.db.dbworld.app.media.enrichment.TmdbMediaEnrichmentService;
+import com.db.dbworld.app.media.info.dto.MediaFileDto;
+import com.db.dbworld.app.media.info.service.MediaInfoService;
+import com.db.dbworld.app.media.ingestion.model.DownloadResult;
+import com.db.dbworld.app.media.ingestion.model.IngestionContext;
+import com.db.dbworld.app.media.ingestion.model.IngestionRequest;
+import com.db.dbworld.app.media.ingestion.processing.fs.FileStorageService;
+import com.db.dbworld.app.media.ingestion.tracking.TrackingService;
 import com.db.dbworld.app.stream.tag.MediaTagResolver;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class FfmpegProcessingStrategyNamingTest {
     @TempDir Path temp;
+
+    @Test
+    void processingFailurePreservesEnrichmentErrorDetails() throws Exception {
+        Path source = Files.writeString(temp.resolve("Movie.mkv"), "source");
+        var context = new IngestionContext();
+        context.setJobId("job");
+        context.setRequest(new IngestionRequest());
+        context.setDownload(DownloadResult.success("download", source, "Movie.mkv", Files.size(source)));
+        var storage = mock(FileStorageService.class);
+        var mediaInfo = mock(MediaInfoService.class);
+        var enrichment = mock(TmdbMediaEnrichmentService.class);
+        var filter = mock(SmartTrackFilterService.class);
+        var tracking = mock(TrackingService.class);
+        when(storage.resolveTempDir(context)).thenReturn(temp);
+        when(mediaInfo.collectSourceMediaInfo(source))
+                .thenReturn(MediaFileDto.builder().fileSize(Files.size(source)).tracks(List.of()).build());
+        when(enrichment.enrich(source, null, null, null, null, "job"))
+                .thenThrow(new IllegalStateException("FFmpeg exited with code 1: Invalid data found"));
+        var strategy = new FfmpegProcessingStrategy(storage, mediaInfo, enrichment, null, filter,
+                null, null, tracking, null);
+
+        var result = strategy.process(context);
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getErrorMessage())
+                .isEqualTo("Media enrichment failed: FFmpeg exited with code 1: Invalid data found");
+        assertThat(Files.readString(source)).isEqualTo("source");
+    }
 
     @Test
     void readableCanonicalNameUsesOriginalNameRatherThanTheEnrichmentTempName() {

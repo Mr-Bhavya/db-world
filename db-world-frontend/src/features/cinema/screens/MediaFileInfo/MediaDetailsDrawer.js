@@ -1,20 +1,20 @@
 /**
- * MediaDetailsDrawer — shared media-file detail sheet.
+ * MediaDetailsDrawer: shared media-file detail sheet.
  *
- * Usage (search — load by fileId):
+ * Usage (search: load by fileId):
  *   <MediaDetailsDrawer open={open} onClose={onClose} fileId={file.fileId} filePath={file.filePath} />
  *
- * Usage (download page — data already loaded):
+ * Usage (download page: data already loaded):
  *   <MediaDetailsDrawer open={open} onClose={onClose} mediaInfo={mediaInfo} />
  */
 import React, { useState, useEffect } from 'react';
 import {
   Box, Typography, IconButton, Button, Drawer, Dialog, DialogContent,
-  useTheme, useMediaQuery, alpha, CircularProgress, Divider, Tooltip,
+  useTheme, useMediaQuery, alpha, CircularProgress, Divider, Tooltip, Tabs, Tab,
 } from '@mui/material';
 import {
   Close, PlayArrow, Download, ContentCopy, Check,
-  Audiotrack, Subtitles,
+  Audiotrack, Subtitles, RefreshRounded,
 } from '@mui/icons-material';
 import { getQuality, getCodec, getHdrTags } from '../../media/helpers';
 import { QBadge, HdrBadge, CodecBadge } from '../../media/Badges';
@@ -34,7 +34,7 @@ import { episodeRefOf } from '../../utils/episodeUtils';
 import { buildStoryboard } from '../../utils/storyboard';
 
 
-// ─── CopyButton — shows check on success ─────────────────────────────────────
+// ─── CopyButton: shows check on success ─────────────────────────────────────
 
 const CopyButton = ({ getUrl, label, size = 'small' }) => {
   const [done, setDone] = useState(false);
@@ -64,10 +64,11 @@ const CopyButton = ({ getUrl, label, size = 'small' }) => {
 
 // ─── Inner content (shared between Drawer and Dialog) ────────────────────────
 
-const DrawerBody = ({ mediaInfo, onClose, allFiles, record }) => {
+const DrawerBody = ({ mediaInfo, onClose, allFiles, record, onRefresh }) => {
   const theme = useTheme();
   const navigate = useNavigate();
   const [resolving, setResolving] = useState(false);
+  const [activeSection, setActiveSection] = useState('overview');
 
   const { general, video, audio, subtitle } = mediaInfo;
   const quality  = getQuality(video, general?.fileName);
@@ -108,7 +109,7 @@ const DrawerBody = ({ mediaInfo, onClose, allFiles, record }) => {
         // Record-linked file: shared batch resolve + uniform payload (storyboard, requestId, ids).
         media = await resolveAndBuildMedia({
           current,
-          // Only this episode's files are quality alternatives of it — passing the
+          // Only this episode's files are quality alternatives of it. Passing the
           // record's whole file list offered every other episode as a "quality".
           variantFiles: variantFilesFor(files, current, files.some((f) => episodeRefOf(f))),
           record,
@@ -196,10 +197,33 @@ const DrawerBody = ({ mediaInfo, onClose, allFiles, record }) => {
               {general?.fileName || 'Media File'}
             </Typography>
           </Box>
-          <IconButton size="small" onClick={onClose} sx={{ flexShrink: 0, mt: -0.5 }}>
+          <IconButton size="small" aria-label="Refresh media details" onClick={onRefresh}
+            sx={{ flexShrink: 0, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+            <RefreshRounded sx={{ fontSize: 18 }} />
+          </IconButton>
+          <IconButton size="small" aria-label="Download media" onClick={handleDownload} disabled={resolving}
+            sx={{ flexShrink: 0, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+            {resolving ? <CircularProgress size={14} /> : <Download sx={{ fontSize: 18 }} />}
+          </IconButton>
+          <IconButton size="small" aria-label="Close media details" onClick={onClose} sx={{ flexShrink: 0, mt: -0.1 }}>
             <Close sx={{ fontSize: 20 }} />
           </IconButton>
         </Box>
+
+        <Tabs
+          value={activeSection}
+          onChange={(_, value) => setActiveSection(value)}
+          variant="scrollable"
+          scrollButtons="auto"
+          aria-label="Media detail sections"
+          sx={{ mb: 0.5, minHeight: 38, '& .MuiTab-root': { minHeight: 38, px: 1.25, textTransform: 'none', fontWeight: 700 } }}
+        >
+          <Tab value="overview" label="Overview" />
+          <Tab value="general" label="General" />
+          <Tab value="video" label="Video" />
+          <Tab value="audio" label="Audio" />
+          <Tab value="subtitle" label="Subtitles" />
+        </Tabs>
 
         {/* Badges */}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6, mb: 1.5 }}>
@@ -251,7 +275,7 @@ const DrawerBody = ({ mediaInfo, onClose, allFiles, record }) => {
 
       {/* ── Scrollable details ── */}
       <Box sx={{ flex: 1, overflowY: 'auto', '&::-webkit-scrollbar': { width: 6 }, '&::-webkit-scrollbar-thumb': { bgcolor: alpha(theme.palette.divider, 0.6), borderRadius: 3 } }}>
-        <MediaInfoContent mediaInfo={mediaInfo} />
+        <MediaInfoContent mediaInfo={mediaInfo} activeSection={activeSection} />
       </Box>
 
       {/* ── Actions footer ── */}
@@ -278,15 +302,6 @@ const DrawerBody = ({ mediaInfo, onClose, allFiles, record }) => {
 
         <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
 
-        <Button
-          size="small" variant="outlined"
-          startIcon={resolving ? <CircularProgress size={14} color="inherit" /> : <Download />}
-          onClick={handleDownload}
-          disabled={resolving}
-          sx={{ fontSize: '0.8rem', textTransform: 'none', px: 2, py: 0.8, borderRadius: 1.5 }}
-        >
-          Download
-        </Button>
         <CopyButton
           getUrl={() => resolveOne(mediaInfo, 'DOWNLOAD').then(r => r?.data?.cdnUrl)}
           label="Copy download URL"
@@ -321,6 +336,7 @@ const MediaDetailsDrawer = ({ open, onClose, fileId, filePath, mediaInfo: propMe
 
   const [loading, setLoading] = useState(false);
   const [mediaInfo, setMediaInfo] = useState(propMediaInfo ?? null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // When propMediaInfo changes, sync it
   useEffect(() => {
@@ -370,7 +386,7 @@ const MediaDetailsDrawer = ({ open, onClose, fileId, filePath, mediaInfo: propMe
     };
 
     load().finally(() => setLoading(false));
-  }, [open, fileId, filePath, propMediaInfo, navigate, location]);
+  }, [open, fileId, filePath, propMediaInfo, navigate, location, refreshTick]);
 
   const handleClose = () => {
     onClose();
@@ -387,7 +403,13 @@ const MediaDetailsDrawer = ({ open, onClose, fileId, filePath, mediaInfo: propMe
       <Button size="small" onClick={handleClose}>Close</Button>
     </Box>
   ) : (
-    <DrawerBody mediaInfo={mediaInfo} onClose={handleClose} allFiles={allFilesProp} record={recordProp} />
+    <DrawerBody
+      mediaInfo={mediaInfo}
+      onClose={handleClose}
+      allFiles={allFilesProp}
+      record={recordProp}
+      onRefresh={() => propMediaInfo ? setRefreshTick((value) => value + 1) : setRefreshTick((value) => value + 1)}
+    />
   );
 
   // ── Mobile / tablet: bottom drawer ────────────────────────────────────────
